@@ -1,5 +1,33 @@
+diff --git a/src/reblue/gpu/device.cpp b/src/reblue/gpu/device.cpp
+index 341c511..f002fed 100644
+--- a/src/reblue/gpu/device.cpp
++++ b/src/reblue/gpu/device.cpp
+@@ -10,4 +10,7 @@
+  */
+ #include "gpu/device.h"
++#ifdef RRXX_DIRECT_D3D12
++#include "graphics/scene.h"
++#endif
+
+ #include <algorithm>
+@@ -547,4 +550,7 @@ bool Video::CreateHostDevice(rex::ui::Window *window) {
+     // empty = plume picks the high-performance GPU (NR-12c; most video memory before Windows 10
+     // 1803). A name that isn't found falls back to the automatic pick.
++#ifdef RRXX_DIRECT_D3D12
++    sceneTrace.retireDevice();
++#endif
+     s.device = s.render_iface->createDevice(REXCVAR_GET(rrxx_native_adapter));
+     if (!s.device) {
+@@ -891,4 +897,7 @@ void Video::Shutdown(const std::function<void()> &ui_pump) {
+   // teardown on purpose. See the Shutdown() contract.
+   s.framebuffers.clear();
++#ifdef RRXX_DIRECT_D3D12
++  sceneTrace.retireDevice();
++#endif
+   s.render_semaphores.clear();
+   for (u32 i = 0; i < kNumFrames; ++i)
 diff --git a/src/reblue/gpu/draw_framebuffer.cpp b/src/reblue/gpu/draw_framebuffer.cpp
-index 220ef51..af5a1e1 100644
+index 220ef51..93e2d39 100644
 --- a/src/reblue/gpu/draw_framebuffer.cpp
 +++ b/src/reblue/gpu/draw_framebuffer.cpp
 @@ -10,4 +10,7 @@
@@ -10,7 +38,16 @@ index 220ef51..af5a1e1 100644
 +#endif
 
  #include <atomic>
-@@ -274,4 +277,7 @@ bool Video::BindDrawFramebufferLocked(bool color_clear_follows) {
+@@ -251,4 +254,8 @@ bool Video::BindDrawFramebufferLocked(bool color_clear_follows) {
+   const bool msaa_rt =
+       rt && rt->sampleCount != plume::RenderSampleCount::COUNT_1;
++#ifdef RRXX_DIRECT_D3D12
++  if (discard_rt) sceneTrace.overwrite(rt);
++  if (discard_ds) sceneTrace.overwrite(ds);
++#endif
+   if (discard_rt && (msaa_rt || color_clear_follows)) {
+     s.command_list->discardTexture(rt->texture);
+@@ -274,4 +281,7 @@ bool Video::BindDrawFramebufferLocked(bool color_clear_follows) {
    s.bound_fb_rt = rt;
    s.bound_fb_ds = ds;
 +#ifdef RRXX_DIRECT_D3D12
@@ -68,7 +105,7 @@ index 27f2464..9b32d04 100644
    drawn = true;
  #endif
 diff --git a/src/reblue/gpu/present.cpp b/src/reblue/gpu/present.cpp
-index 988fa6d..b503b0e 100644
+index 988fa6d..6fbe2c4 100644
 --- a/src/reblue/gpu/present.cpp
 +++ b/src/reblue/gpu/present.cpp
 @@ -12,7 +12,14 @@
@@ -141,7 +178,15 @@ index 988fa6d..b503b0e 100644
 +#endif
    s.command_list->setViewports(plume::RenderViewport(
        0.0f, 0.0f, static_cast<float>(swap_w), static_cast<float>(swap_h)));
-@@ -483,4 +525,8 @@ void Video::Clear(u32 flags, u32 color_argb, float depth, u32 stencil,
+@@ -476,4 +518,7 @@ void Video::Clear(u32 flags, u32 color_argb, float depth, u32 stencil,
+   if (clear_color) {
+     const u32 n = use_rects ? clamp_to(rt) : 0;
++#ifdef RRXX_DIRECT_D3D12
++    if (!use_rects || n) sceneTrace.overwrite(rt);
++#endif
+     if (!use_rects)
+       s.command_list->clearColor(0, ArgbToRenderColor(color_argb));
+@@ -483,4 +528,8 @@ void Video::Clear(u32 flags, u32 color_argb, float depth, u32 stencil,
    if (clear_depth || clear_stencil) {
      const u32 n = use_rects ? clamp_to(ds) : 0;
 +#ifdef RRXX_DIRECT_D3D12
@@ -150,7 +195,7 @@ index 988fa6d..b503b0e 100644
 +#endif
      if (!use_rects)
        s.command_list->clearDepthStencil(clear_depth, clear_stencil, depth, stencil);
-@@ -636,4 +682,7 @@ void Video::PresentOverlayFrame() {
+@@ -636,4 +685,7 @@ void Video::PresentOverlayFrame() {
    if (!s.swap_chain || s.ready)
      return;
 +#ifdef RRXX_DIRECT_D3D12
@@ -158,7 +203,7 @@ index 988fa6d..b503b0e 100644
 +#endif
 
    const bool resize_requested =
-@@ -646,4 +695,7 @@ void Video::PresentOverlayFrame() {
+@@ -646,4 +698,7 @@ void Video::PresentOverlayFrame() {
        }
      }
 +#ifdef RRXX_DIRECT_D3D12
@@ -167,7 +212,7 @@ index 988fa6d..b503b0e 100644
      s.framebuffers.clear();
      if (!s.swap_chain->resize() || !BuildFramebuffers(s) ||
 diff --git a/src/reblue/gpu/resolve.cpp b/src/reblue/gpu/resolve.cpp
-index 1d755d6..d60b8db 100644
+index 1d755d6..43d22e7 100644
 --- a/src/reblue/gpu/resolve.cpp
 +++ b/src/reblue/gpu/resolve.cpp
 @@ -11,4 +11,7 @@
@@ -178,11 +223,31 @@ index 1d755d6..d60b8db 100644
 +#endif
 
  #include <atomic>
-@@ -638,4 +641,7 @@ void Video::ResolveRtToTexture(GuestTexture *dst) {
+@@ -326,4 +329,7 @@ bool CopySurfaceToTextureLocked(VideoState &s, GuestTexture *src,
+   }
+
++#ifdef RRXX_DIRECT_D3D12
++  sceneTrace.overwrite(dst);
++#endif
+   plume::RenderTextureBarrier post(dst->texture,
+                                    plume::RenderTextureLayout::SHADER_READ);
+@@ -362,4 +368,7 @@ bool ClearColorTargetLocked(VideoState &s, GuestTexture *dst,
+       0, 0, static_cast<i32>(dst->width), static_cast<i32>(dst->height)));
+   s.command_list->clearColor(0, color);
++#ifdef RRXX_DIRECT_D3D12
++  sceneTrace.overwrite(dst);
++#endif
+   s.command_list->setFramebuffer(nullptr);
+   s.draw_framebuffer_bound = false;
+@@ -638,5 +647,11 @@ void Video::ResolveRtToTexture(GuestTexture *dst) {
      return;
 
 +#ifdef RRXX_DIRECT_D3D12
 +  sceneTrace.event("resolve", src, dst);
 +#endif
    if (CanAliasResolveLocked(src, dst)) {
++#ifdef RRXX_DIRECT_D3D12
++    sceneTrace.overwrite(dst);
++#endif
      s.last_resolved_dst = dst;
+     NoteTileContentLocked(s, dst);

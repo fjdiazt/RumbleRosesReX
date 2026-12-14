@@ -10,6 +10,7 @@ function Reject-Modules($items) {
 Assert-Modules @($dxgi)
 Assert-Modules @($dxgi,$opti) $opti.path $opti.sha256
 Reject-Modules @($dxgi,$opti,$renamed)
+Reject-Modules @($dxgi,$opti,@{path='C:\owned\extra.dll';original='DXGI.dll';sha256='3'*64})
 Reject-Modules @($dxgi,$opti,@{path='C:\owned\dxgi.dll';original='';sha256='3'*64})
 Reject-Modules @($dxgi,$opti,@{path='C:\owned\other.dll';original='ReShade64.dll';sha256='3'*64})
 Reject-Modules @($dxgi)

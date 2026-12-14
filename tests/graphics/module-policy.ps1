@@ -8,7 +8,7 @@ function Assert-Modules($items, [string]$optiPath, [string]$optiHash) {
         $name=[IO.Path]::GetFileName($item.path)
         if ($item.sha256 -eq $reshade -or $item.original -match '^ReShade' -or
             $name -match '^(ReShade(32|64)?\.dll|rrxx_graphics\.addon64)$') {throw "ReShade loaded $($item.path)"}
-        if ($name -eq 'dxgi.dll') {
+        if ($name -eq 'dxgi.dll' -or $item.original -eq 'dxgi.dll') {
             if ($item.path -ne "$env:SystemRoot\System32\dxgi.dll") {throw "Local DXGI $($item.path)"}
             $dxgi=$true
         }

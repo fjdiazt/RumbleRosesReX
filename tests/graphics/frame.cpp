@@ -11,6 +11,11 @@ static void test_return_identity() {
     assert(!canCompose(20,20,2,2,true,true,false));
     using namespace std::chrono_literals;
     assert(withinBudget(12ms) && !withinBudget(12ms + 1ns));
+    assert(guideDecision(true,true,12ms)==GuideDecision::Send);
+    assert(guideDecision(true,false,11ms)==GuideDecision::Reject);
+    assert(guideDecision(false,true,13ms)==GuideDecision::Reject);
+    assert(guideDecision(true,true,13ms)==GuideDecision::Timeout);
+    assert(guideDecision(true,false,13ms)==GuideDecision::Timeout);
     LiveMode live;
     live.select({Mode::Dlaa,true,{}});
     live.fail(true); assert(!live.effective().nr && live.effective().mode==Mode::Dlaa);

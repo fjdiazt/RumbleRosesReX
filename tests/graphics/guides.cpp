@@ -3,6 +3,26 @@
 #include <cmath>
 using namespace rrxx::graphics;
 
+static void test_scene_targets() {
+    int color{},depth{},other{};
+    SceneTargets<int,int> s;
+    s.color=&color;
+    s.depth=s.cleared=&depth;
+    s.writes=1;
+    s.overwrite(&other);
+    assert(s.readable(true) && !s.readable(false));
+    s.overwrite(&color);
+    assert(!s.readable(true));
+    s.mixed=false;
+    s.saved=std::make_unique<int>(42);
+    s.snapshot=true;
+    assert(s.readable(false));
+    s.overwrite(&depth);
+    assert(!s.readable(true));
+    s.retireDevice();
+    assert(!s.saved && !s.snapshot && !s.color && !s.depth && !s.cleared && !s.writes);
+}
+
 static void test_depth_stamp() {
     DepthStamp d{7,2,2560,1440,1,true,true,false};
     assert(acceptsDepth(d,7,2));
@@ -50,7 +70,7 @@ static void test_depth_readback() {
 }
 
 struct MotionSample { float x,y,bgX,bgY; bool valid; };
-static MotionSample measureShift(int dx,int dy,bool cut,bool occluded);
+static MotionSample measureShift(int dx,int dy,bool cut,bool occluded,bool stripes=false);
 static void test_motion() {
     assert(!consecutive(0,1,true,false) && !consecutive(4,6,true,false));
     assert(!consecutive(4,5,false,false) && !consecutive(4,5,true,true));
@@ -65,6 +85,8 @@ static void test_motion() {
     assert(std::abs(m.bgX)<0.5f && std::abs(m.bgY)<0.5f);
     assert(!measureShift(0,0,true,false).valid);
     assert(!measureShift(8,0,false,true).valid);
+    assert(measureShift(0,0,false,false).valid);
+    assert(!measureShift(8,0,false,false,true).valid);
 }
 #include <cstdlib>
 #include <signal.h>
@@ -72,10 +94,10 @@ int main() {
     _set_error_mode(_OUT_TO_STDERR);
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
     signal(SIGABRT,[](int){std::_Exit(3);});
-    test_depth_stamp(); test_depth_readback(); test_motion();
+    test_scene_targets(); test_depth_stamp(); test_depth_readback(); test_motion();
 }
 #include <DirectXPackedVector.h>
-static MotionSample measureShift(int dx,int dy,bool cut,bool occluded) {
+static MotionSample measureShift(int dx,int dy,bool cut,bool occluded,bool stripes) {
     using Microsoft::WRL::ComPtr;
     ComPtr<ID3D12Device> dev;
     ComPtr<ID3D12CommandQueue> queue;
@@ -127,6 +149,7 @@ static MotionSample measureShift(int dx,int dy,bool cut,bool occluded) {
             cmd->ClearRenderTargetView(z,nearZ,1,&rect);
             for (int x=0;x<64;x+=4) for(int y=0;y<64;y+=4) {
                 float v=.1f+.8f*((x*17+y*7+x*y)%101)/100.f;
+                if (stripes) v=x%8 ? .9f : .1f;
                 float rgb[]={v,v,v,1};
                 D3D12_RECT block{ox+x,oy+y,ox+x+4,oy+y+4};
                 cmd->ClearRenderTargetView(c,rgb,1,&block);

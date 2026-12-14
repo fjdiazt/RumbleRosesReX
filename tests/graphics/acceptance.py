@@ -90,6 +90,7 @@ def check_direct(run,m,output,check,evidence,result):
                   s['sha256']==m['model'] and s['requestedNr']==output-1 and previous<s['delivered']<=rows[index][7] and
                   (s['width'],s['height'])==(2560,1440),'stale direct status')
             previous=s['delivered']
+        check(previous>=rows[summary['last']][7],'end status predates interval')
         check(bool(m['control']) and (output!=1 or not m['model']),'direct model or control')
     identities=[]
     for phase in ('start','end'):
@@ -112,7 +113,8 @@ def check_direct(run,m,output,check,evidence,result):
                       digest!='0CEE63F9C9F13F3AC909C5B4903F4DBB4B719A7AB3B4F13B0DEAF83C814B94F7'
                       and not (item.get('original') or '').lower().startswith('reshade')
                       and not name.startswith('reshade') and name!='rrxx_graphics.addon64'
-                      and (name!='dxgi.dll' or p==r'c:\windows\system32\dxgi.dll'),'proxy or bad module')
+                      and ('dxgi.dll' not in (name,(item.get('original') or '').lower())
+                           or p==r'c:\windows\system32\dxgi.dll'),'proxy or bad module')
                 files[p]=digest
             check(path in files and r'c:\windows\system32\dxgi.dll' in files,'missing modules')
             signature.append((path,files[path],files[r'c:\windows\system32\dxgi.dll']))

@@ -183,6 +183,19 @@ class Acceptance(unittest.TestCase):
         self.write('modules-end.json',json.dumps(mods))
         self.assertFalse(self.result()['pass'])
 
+    def test_direct_stale_end(self):
+        self.direct_fixture()
+        status=json.loads((self.path/'status.json').read_text())
+        self.write('status.json',json.dumps(status|dict(delivered=3999)))
+        self.assertFalse(self.result()['pass'])
+
+    def test_renamed_dxgi(self):
+        self.direct_fixture()
+        mods=json.loads((self.path/'modules-end.json').read_text())
+        mods['helper']['modules'].append(dict(path=r'C:\run\extra.dll',original='DXGI.dll',sha256='A'*64))
+        self.write('modules-end.json',json.dumps(mods))
+        self.assertFalse(self.result()['pass'])
+
     def test_direct_rehashed_rows(self):
         import struct
         self.direct_fixture()

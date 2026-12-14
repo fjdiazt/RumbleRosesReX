@@ -35,6 +35,18 @@ In the 2560×1440 pre-F4 pairs, DLAA softened fine strands around the eye at epo
 
 In Singles, the moving boot and the rope behind it were distinct but softer in the DLAA return at 4800–4803. The FP16 return visibly changed the clock edges at 5100–5103. The in-game HUD remains part of the image. F4 text held position at +28, +30 and +32 seconds with DLAA active. During FP16 diagnostic capture, the helper retired after the 5400 burst and F4 reported stock while starting the fallback. Epoch 2 delivered DLAA at 6600. Do not count those frames as FP16. Neither match establishes temporal stability.
 
+The separate FP16 check without raw readbacks kept the same helper through 2,668 deliveries with one timeout. F4 showed DLAA + DLSS 5 active at +30, +32 and +34 seconds. All 869 bright label pixels held position in both tests (green >200 in the 154×118 crop at 64,75). This checks three samples per mode, not continuous movement or mouse interaction.
+
+### Review follow-up
+
+The table predates review fixes. Game SHA-256 prefixes were `F77637B6` for PR #17, `D4940857` for Direct timing and `6927D262` for Direct visual checks. The longest uninterrupted runs of stock output during warmed FP16 lasted 38 and 56 frames (0.632 and 0.933 seconds). The old guide counter combined low confidence, unusable depth and guide deadline overruns. It cannot identify the specific cause of each run. The revised build counts active guide overruns as timeouts, rejects tied textured motion matches and invalidates depth after conflicting writes or device replacement. Earlier timings cannot qualify the revised build.
+
+Three short Singles checks used the revised executable `B8EBC346` with no raw image readbacks. Counts start with the first delivered frame when available and end at shutdown. These are diagnostics, outside the paired 60-second protocol.
+
+- FP16 delivered 2,387 of 2,433 frames over 40.53 seconds. All 46 stock frames had rejected guides. The longest gap was 34 frames. No timeout or fallback occurred. Three F4 captures showed the active mode with the same fixed label positions.
+- DLAA delivered 15 frames before a transition to the match. A 409.724 ms interval at serial 4398 preceded misses at 4403, 4404 and 4406. The helper retired at 4407 and the closing module capture failed. Guest heap allocation errors also occurred in both stock controls and the FP16 check. They do not isolate the cause.
+- The DLAA retry delivered zero frames. A 74.5 ms interval at 4397 preceded misses at 4403, 4405 and 4407. The helper again retired and the game stayed on stock. Both runs hit the first deadline at serial 4403. The counter includes guide and return deadlines, so the next diagnostic should time those stages separately during the transition. Keep the 12 ms limit and PR #17 fallback.
+
 ### Direct test procedure
 
 Use the private Direct build in [BUILDING.md](../BUILDING.md). Keep the PR #17 control separate. Run each game muted on a private desktop with its own writable install and a copy of the same saves. Set render scale 2, native D3D12, bilinear 2560×1440, blur off, preset Auto and working scale 50%. Do not use `transport.flag` for evaluation.
@@ -50,7 +62,7 @@ pwsh -File tests/graphics/modules.ps1 -Profile Direct -GameId $gameId -HelperId 
 pwsh -File tests/graphics/modules.ps1 -Profile DirectStock -GameId $gameId -Session $evidence -Output $snapshot
 ```
 
-Save the two mapped files as `timing.bin` and `direct.bin`. Run `record.py` for each stock control first and use its cold ID for exactly one candidate. A Direct folder needs no ReShade log. Inspect `direct.json`, then run `acceptance.py` on each group of two candidates and their two controls. Missing proofs, mixed builds or epochs, serial gaps, unverified returns and reused traces fail the group.
+Wait for a fresh status update after the closing bound while the same helper is active. Its delivery counter must cover the final measured frame. Save the two mapped files as `timing.bin` and `direct.bin`. Run `record.py` for each stock control first and use its cold ID for exactly one candidate. A Direct folder needs no ReShade log. Inspect `direct.json`, then run `acceptance.py` on each group of two candidates and their two controls. Missing proofs, mixed builds or epochs, serial gaps, unverified returns and reused traces fail the group.
 
 ### Estimated motion
 

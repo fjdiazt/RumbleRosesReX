@@ -1,9 +1,25 @@
 #pragma once
 #include <d3d12.h>
 #include <cstdint>
+#include <memory>
 #include <wrl/client.h>
 
 namespace rrxx::graphics {
+template<class Surface,class Texture>
+struct SceneTargets {
+    Surface *color{}, *depth{}, *cleared{};
+    std::unique_ptr<Texture> saved;
+    bool snapshot{},mixed{};
+    unsigned writes{};
+    void overwrite(Surface* dst) {
+        if (dst && (dst==color || dst==depth)) mixed=true;
+        if (dst==cleared) cleared=nullptr;
+    }
+    bool readable(bool depthWrite) const {
+        return depth && depth==cleared && writes && !mixed && (snapshot ? bool(saved) : depthWrite);
+    }
+    void retireDevice() { *this={}; }
+};
 struct DepthStamp {
     uint64_t serial{}, epoch{};
     uint32_t width{}, height{}, samples{};

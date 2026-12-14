@@ -6,15 +6,8 @@
 #include <fstream>
 
 namespace bd::gpu {
-struct SceneTrace {
-    GuestTexture* color{};
-    GuestTexture* depth{};
-    GuestTexture* cleared{};
-    std::unique_ptr<plume::RenderTexture> saved;
-    bool snapshot{};
-    unsigned writes{};
+struct SceneTrace : rrxx::graphics::SceneTargets<GuestTexture,plume::RenderTexture> {
     int comparison{};
-    bool mixed{};
     uint64_t serial{};
     bool tracing=GetEnvironmentVariableW(L"RRXX_DEPTH_TRACE",nullptr,0)!=0;
     std::ofstream events;
@@ -131,12 +124,12 @@ struct SceneTrace {
             event("candidate",color,depth,float(comparison));
             events.flush();
         }
-        if (!depth || !depth->texture || !writes) return {};
+        if (!depth || !depth->texture || !readable(depth->layout==plume::RenderTextureLayout::DEPTH_WRITE)) return {};
         auto* tex=static_cast<plume::D3D12Texture*>(snapshot ? saved.get() : depth->texture);
         auto d=tex->d3d->GetDesc();
         return {tex->d3d,snapshot ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_DEPTH_WRITE,d.Format,
                 {serial,rrxx::graphics::directEpoch(),UINT(d.Width),d.Height,d.SampleDesc.Count,
-                 !mixed && color==rt && cleared==depth && depth==s.scene_depth,
+                 color==rt && depth==s.scene_depth,
                  d.Format==DXGI_FORMAT_R24G8_TYPELESS && depth->format==plume::RenderFormat::D24_UNORM_S8_UINT,
                  false},false};
     }

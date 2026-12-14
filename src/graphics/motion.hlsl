@@ -51,15 +51,18 @@ float2 readSample(int level,int2 p,bool prev) {
 float disparity(float a,float b) {
     return abs(a-b)/max(.0003,1-min(a,b));
 }
-int2 search(int2 p,int level,int2 prediction,int radius,out float cost) {
+int2 search(int2 p,int level,int2 prediction,int radius,out float cost,inout bool ambiguous) {
     float2 pattern[16];
+    float low=1,high=0;
     int step=level==0 ? 2 : 1;
     [unroll] for(int j=0;j<16;j++) {
         int2 offset=(int2(j&3,j>>2)-2)*step;
         if(level==0) offset+=int2((j>>2)&1,j&1);
         pattern[j]=readSample(level,p+offset,false);
+        low=min(low,pattern[j].x);
+        high=max(high,pattern[j].x);
     }
-    float best=1e9;
+    float best=1e9,second=1e9;
     int2 result=0;
     [loop] for(int y=-radius;y<=radius;y++) [loop] for(int x=-radius;x<=radius;x++) {
         int2 delta=prediction+int2(x,y);
@@ -70,8 +73,10 @@ int2 search(int2 p,int level,int2 prediction,int radius,out float cost) {
             float2 old=readSample(level,p+offset+delta,true);
             c+=abs(pattern[i].x-old.x)+.25*min(1,disparity(pattern[i].y,old.y));
         }
+        second=min(second,max(best,c));
         if(c<best || (c==best && dot(delta,delta)<dot(result,result))) { best=c; result=delta; }
     }
+    if(high-low>.008 && second-best<1e-5) ambiguous=true;
     cost=best/16;
     return result;
 }
@@ -80,12 +85,13 @@ int2 search(int2 p,int level,int2 prediction,int radius,out float cost) {
 void Match(uint3 thread : SV_DispatchThreadID) {
     int2 center=thread.xy*8+4;
     float cost;
-    int2 v=search(center/4,2,0,4,cost);
-    v=search(center/2,1,v*2,1,cost);
-    v=search(center,0,v*2,1,cost);
+    bool ambiguous=false;
+    int2 v=search(center/4,2,0,4,cost,ambiguous);
+    v=search(center/2,1,v*2,1,cost,ambiguous);
+    v=search(center,0,v*2,1,cost,ambiguous);
     float2 a=readSample(0,center,false), b=readSample(0,center+v,true);
     bool inside=all(center+v>=0) && all(center+v<int2(2560,1440));
-    bool good=inside && cost<.10 && disparity(a.y,b.y)<.20 && abs(a.x-b.x)<.24;
+    bool good=!ambiguous && inside && cost<.10 && disparity(a.y,b.y)<.20 && abs(a.x-b.x)<.24;
     // Flat tiles have no reliable nonzero displacement.
     float contrast=abs(a.x-readSample(0,center-int2(4,0),false).x)
                   +abs(a.x-readSample(0,center-int2(0,4),false).x);

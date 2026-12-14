@@ -8,6 +8,11 @@ namespace rrxx::graphics {
 inline bool withinBudget(std::chrono::steady_clock::duration elapsed) {
     return elapsed>=elapsed.zero() && elapsed<=std::chrono::milliseconds(12);
 }
+enum class GuideDecision { Send, Reject, Timeout };
+inline GuideDecision guideDecision(bool active,bool valid,std::chrono::steady_clock::duration elapsed) {
+    if (!withinBudget(elapsed)) return active ? GuideDecision::Timeout : GuideDecision::Reject;
+    return valid ? GuideDecision::Send : GuideDecision::Reject;
+}
 inline bool canCompose(uint64_t serial,uint64_t returnedSerial,uint64_t epoch,uint64_t returnedEpoch,
                        bool verified,bool guidesValid,bool inBudget) {
     return serial && serial==returnedSerial && epoch && epoch==returnedEpoch && verified && guidesValid && inBudget;

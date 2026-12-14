@@ -260,11 +260,14 @@ struct Session {
             if (!completed(t.sequence,out->GetCompletedValue(),!failed)) { failed=true; return; }
             t.finish(f.serial,t.sequence,t.sequence,true,t.generation);
         }
-        if (!copies.prepareGuides(f,false)) { ++directRow().invalid; t.reset=true; return; }
+        const bool valid=copies.prepareGuides(f,false);
+        const bool active=warm && verified;
+        const auto decision=guideDecision(active,valid,Clock::now()-f.start);
+        if (decision==GuideDecision::Timeout) { miss(); return; }
+        if (decision==GuideDecision::Reject) { ++directRow().invalid; t.reset=true; return; }
         ID3D12Resource* targets[]={textures[0].Get(),textures[1].Get(),textures[2].Get(),textures[3].Get()};
         const auto timely=[&]{return withinBudget(Clock::now()-f.start);};
-        if (!timely() || !t.begin(f.serial)) { invalidate(); return; }
-        bool active=warm && verified;
+        if (!t.begin(f.serial)) { invalidate(); return; }
         since=GetTickCount64();
         sent=f.start;
         if (!copies.submitInputs(f,targets,false) || FAILED(f.queue->Signal(in.Get(),t.sequence)) ||
