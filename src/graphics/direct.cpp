@@ -142,9 +142,10 @@ bool DirectCopies::open(const DirectFrame& f) {
     queue=f.queue;
     return true;
 }
-bool DirectCopies::execute() {
+bool DirectCopies::execute(const std::function<bool()>& accept) {
     if (FAILED(list->Close())) return false;
     ID3D12CommandList* calls[]={list.Get()};
+    if (accept && !accept()) return false;
     queue->ExecuteCommandLists(1,calls);
     if (FAILED(queue->Signal(fence.Get(),value+1))) return false;
     ++value;
@@ -161,9 +162,9 @@ void DirectCopies::capture(ID3D12Resource* source, UINT64 offset) {
     list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
 }
 
-bool DirectCopies::submitInputs(const DirectFrame& f, ID3D12Resource* const* targets) {
+bool DirectCopies::submitInputs(const DirectFrame& f, ID3D12Resource* const* targets,bool transport) {
     if (!open(f)) return false;
-    if (!readback) {
+    if (transport && !readback) {
         const auto image=f.color->GetDesc();
         f.device->GetCopyableFootprints(&image,0,1,0,&footprint,nullptr,nullptr,&bytes);
         bytes=(bytes+511)&~UINT64(511);
@@ -181,9 +182,25 @@ bool DirectCopies::submitInputs(const DirectFrame& f, ID3D12Resource* const* tar
     transition(cmd,targets[FEED_COLOR],D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_DEST);
     cmd->CopyResource(targets[FEED_COLOR],f.color);
     transition(cmd,targets[FEED_COLOR],D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_COMMON);
-    capture(f.color,0);
+    if (transport) capture(f.color,0);
+    else for (auto index : {FEED_DEPTH,FEED_MV}) {
+        transition(cmd,targets[index],D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_DEST);
+        cmd->CopyResource(targets[index],index==FEED_DEPTH ? guides.depth() : motion.vectors());
+        transition(cmd,targets[index],D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_COMMON);
+    }
     transition(cmd,f.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
     return execute();
+}
+
+bool DirectCopies::compose(const DirectFrame& f,ID3D12Resource* output,const std::function<bool()>& accept) {
+    if (!open(f)) return false;
+    auto cmd=list.Get();
+    transition(cmd,output,D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    transition(cmd,f.color,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_DEST);
+    cmd->CopyResource(f.color,output);
+    transition(cmd,f.color,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    transition(cmd,output,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_COMMON);
+    return execute(accept);
 }
 
 bool DirectCopies::copyOutput(const DirectFrame& f, ID3D12Resource* output) {

@@ -1,10 +1,31 @@
 #include "direct.h"
+#include "frame.h"
 #include <cassert>
 #include <vector>
 #include <fstream>
 #include <iostream>
 #include <thread>
 using namespace rrxx::graphics;
+static void test_delayed_return() {
+    using namespace std::chrono_literals;
+    Timeline slot;
+    slot.cold=false;
+    assert(slot.begin(20));
+    unsigned copies=0;
+    bool marker=false;
+    auto finish=[&](auto elapsed) {
+        if (!slot.finish(20,1,1,true)) return;
+        if (!canCompose(20,slot.serial,directEpoch(),slot.generation,true,true,withinBudget(elapsed))) return;
+        ++copies;
+        marker=true;
+    };
+    finish(12ms+1ns);
+    assert(!copies && !marker && !slot.pending);
+    assert(slot.begin(21));
+    reconcileDirect({},false);
+    assert(!slot.finish(21,2,2,true,slot.generation+1));
+    assert(!copies && !marker);
+}
 
 static void test_scene_eligibility() {
     PresentInfoV1 p{9,2560,1440,2560,1440,0};
@@ -60,9 +81,10 @@ static int fixture(std::filesystem::path root, bool fsr) {
     ID3D12CommandList* lists[]={cmd.Get()};
     q->ExecuteCommandLists(1,lists);
     auto session=root/"sessions"/(std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
-    configureDirect(session,true);
+    configureDirect(session);
     const Request request{Mode::Dlaa,false};
     DirectFrame f{dev.Get(),q.Get(),tex.Get(),2560,1440};
+    f.epoch=directEpoch();
     auto until=Clock::now()+65s;
     std::string line;
     while (Clock::now()<until && line.empty()) {
@@ -108,4 +130,5 @@ int main(int argc, char** argv) {
     assert(restored);
     test_scene_eligibility();
     test_transport();
+    test_delayed_return();
 }

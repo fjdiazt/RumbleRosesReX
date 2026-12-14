@@ -2,9 +2,24 @@
 #include <cassert>
 #include <cstdlib>
 using namespace rrxx::graphics;
+static void test_return_identity() {
+    assert(canCompose(20,20,2,2,true,true,true));
+    assert(!canCompose(20,19,2,2,true,true,true));
+    assert(!canCompose(20,20,2,1,true,true,true));
+    assert(!canCompose(20,20,2,2,false,true,true));
+    assert(!canCompose(20,20,2,2,true,false,true));
+    assert(!canCompose(20,20,2,2,true,true,false));
+    using namespace std::chrono_literals;
+    assert(withinBudget(12ms) && !withinBudget(12ms + 1ns));
+    LiveMode live;
+    live.select({Mode::Dlaa,true,{}});
+    live.fail(true); assert(!live.effective().nr && live.effective().mode==Mode::Dlaa);
+    live.fail(false); assert(live.effective().mode==Mode::Off);
+}
 int main() {
     _set_abort_behavior(0,_WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
+    test_return_identity();
     LiveMode live;
     Request aa{Mode::Dlaa,false}, nr{Mode::Dlaa,true};
     assert(!live.select({}) && live.effective().mode == Mode::Off);
@@ -62,6 +77,31 @@ int main() {
         fp16Hash + "\nNR compatibility: CreateFeature(18) result=0x00000001\n";
     assert(!proven(started + "DLSS-NR GPU window: 25 samples,",Model::Fp16));
     assert(proven(started + "DLSS-NR GPU window: 256 samples,",Model::Fp16));
+    const std::string log=started+tuningLine({})+"\nDLSS-NR GPU window: 256 samples,";
+    ProfileProof original;
+    assert(original.check(log,Model::Fp16,{},true));
+    RRXXTuning changed;
+    changed.style=1;
+    ProfileProof rebuilt;
+    assert(!rebuilt.check(log,Model::Fp16,changed,true));
+    assert(!rebuilt.check(log+tuningLine(changed),Model::Fp16,changed,true));
+    assert(!rebuilt.check(log+tuningLine(changed)+"\n"+log,Model::Fp16,changed,false));
+    ProfileProof fresh;
+    assert(fresh.check(started+tuningLine(changed)+"\nDLSS-NR GPU window: 256 samples,",Model::Fp16,changed,true));
+    assert(!fresh.check("",Model::Fp16,changed,true));
+    assert(!fresh.check(log,Model::Fp16,{},true)); // Truncation invalidates the session.
+    ProfileProof preset;
+    changed.preset=10;
+    const auto oldCreation=started+tuningLine(changed)+"\nDLSS-NR GPU window: 256 samples,";
+    assert(!preset.check(oldCreation,Model::Fp16,changed,true));
+    if (preset.check(oldCreation+started,Model::Fp16,changed,true)) return 8;
+    assert(preset.check(oldCreation+started+"DLSS-NR GPU window: 256 samples,",Model::Fp16,changed,true));
+    Warmup samples;
+    using namespace std::chrono_literals;
+    for(int i=0;i<29;++i) assert(!samples.sample(12ms,true));
+    assert(!samples.sample(12ms+1ns,true));
+    for(int i=0;i<29;++i) assert(!samples.sample(12ms,true));
+    assert(samples.sample(12ms,true));
     assert(!proven(started + "DLSS-NR GPU window: 256 samples,",Model::Signed));
     if (outputReady(false,false) || !outputReady(false,true) || !outputReady(true,false)) return 1;
     assert(!proven("DLSSFeatureDx12::InitDLSS _CreateFeature result: NVSDK_NGX_Result_Success",Model::Signed));

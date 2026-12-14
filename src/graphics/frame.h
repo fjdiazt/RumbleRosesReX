@@ -1,8 +1,17 @@
 #pragma once
 #include "host.h"
 #include <string_view>
+#include <chrono>
+#include <format>
 
 namespace rrxx::graphics {
+inline bool withinBudget(std::chrono::steady_clock::duration elapsed) {
+    return elapsed>=elapsed.zero() && elapsed<=std::chrono::milliseconds(12);
+}
+inline bool canCompose(uint64_t serial,uint64_t returnedSerial,uint64_t epoch,uint64_t returnedEpoch,
+                       bool verified,bool guidesValid,bool inBudget) {
+    return serial && serial==returnedSerial && epoch && epoch==returnedEpoch && verified && guidesValid && inBudget;
+}
 inline bool rebuildProfile(const RRXXTuning& a, const RRXXTuning& b, bool neural) {
     return a.preset != b.preset || (neural && (a.scale != b.scale || a.style != b.style ||
            a.skin != b.skin || a.detail != b.detail || a.tone != b.tone || a.intensity != b.intensity));
@@ -30,6 +39,9 @@ struct LiveMode {
 inline bool outputReady(bool transport, bool verified) { return transport || verified; }
 struct Warmup {
     unsigned fast{};
+    bool sample(std::chrono::steady_clock::duration elapsed,bool verified) {
+        return sample(withinBudget(elapsed) ? 12 : 13,verified);
+    }
     bool sample(int64_t ms, bool verified = true) {
         // First evaluations can be fast for a short burst while the host is still starting.
         constexpr unsigned stable = 30;
@@ -68,4 +80,23 @@ inline bool proven(std::string_view log, Model m) {
     return !log.contains("NR compatibility:") &&
            log.contains("NR diagnostic CreateFeature(18): result=0x00000001");
 }
+inline std::string tuningLine(const RRXXTuning& t) {
+    return std::format("RRXX tuning preset={} sharpness={} strength={} intensity={} tone={} detail={} skin={} colour={} protect={} scale={} style={}",
+        t.preset,t.sharpness,t.strength,t.intensity,t.tone,t.detail,t.skin,t.colour,t.protect,t.scale,t.style);
+}
+// One proof per newly reserved host directory. Never reuse an earlier feature's timing window.
+struct ProfileProof {
+    size_t bytes{};
+    bool truncated{};
+    bool check(std::string_view log,Model model,const RRXXTuning& first,bool evaluated) {
+        truncated |= log.size()<bytes;
+        bytes=log.size();
+        auto pos=log.find("RRXX tuning ");
+        if (truncated || !evaluated || pos==log.npos || !log.substr(pos).starts_with(tuningLine(first)) ||
+            !proven(log,model)) return false;
+        const auto created=log.rfind("DLSSFeatureDx12::InitDLSS _CreateFeature result: NVSDK_NGX_Result_Success");
+        if (first.preset && created<pos) return false;
+        return model==Model::None || log.substr(created>pos ? created : pos).contains("DLSS-NR GPU window: 256 samples,");
+    }
+};
 }

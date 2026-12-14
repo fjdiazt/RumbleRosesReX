@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include <chrono>
 #include <cstring>
+#include <functional>
 
 namespace rrxx::graphics {
 using Clock = std::chrono::steady_clock;
@@ -38,7 +39,7 @@ bool splitScene(Split split, Restore restore) {
     return submitted;
 }
 
-void configureDirect(std::filesystem::path session, bool transport);
+void configureDirect(std::filesystem::path session);
 void reconcileDirect(const Request& request, bool sceneEligible) noexcept;
 bool beginDirect(DirectFrame& frame, bool aligned) noexcept;
 void processDirect(const DirectFrame& frame) noexcept;
@@ -57,15 +58,17 @@ class DirectCopies {
     UINT64 value{}, bytes{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     bool open(const DirectFrame&);
-    bool execute();
+    bool execute(const std::function<bool()>& accept={});
     bool wait();
     void capture(ID3D12Resource* source, UINT64 offset);
 public:
     float depthSample(const DirectFrame&);
     void diagnose(const DirectFrame&, ID3D12Resource* vectors=nullptr);
     bool prepareGuides(const DirectFrame&, bool trace);
+    void reset() { motion.reset(); }
+    bool compose(const DirectFrame&,ID3D12Resource*,const std::function<bool()>&);
     ~DirectCopies();
-    bool submitInputs(const DirectFrame&, ID3D12Resource* const* targets);
+    bool submitInputs(const DirectFrame&, ID3D12Resource* const* targets,bool transport);
     bool copyOutput(const DirectFrame&, ID3D12Resource* output);
 };
 }

@@ -344,6 +344,9 @@ class RumbleRosesXxApp : public rex::ReXApp {
   }
   // void OnShutdown() override {}
   void OnShutdown() override {
+#ifdef RRXX_DIRECT_D3D12
+    rrxx::graphics::shutdownDirect();
+#endif
     *selftest_keys_alive_ = false;
 #if defined(RRXX_NATIVE_HOOKS)
     overlay_drawer_ = nullptr;

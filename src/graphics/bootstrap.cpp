@@ -153,12 +153,11 @@ bool startClient(const fs::path& root, Request request, bool native) noexcept tr
     auto session = root / "sessions" / (std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
     fs::create_directories(session);
 #ifdef RRXX_DIRECT_D3D12
-    if (!fs::exists(root/"transport.flag")) { CloseHandle(lock); return false; }
     if (fs::exists(root/"validation.flag")) {
         Microsoft::WRL::ComPtr<ID3D12Debug> debug;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
     }
-    configureDirect(session,true);
+    configureDirect(session);
     updateRequest(request);
     loadedClient = true;
     return true;

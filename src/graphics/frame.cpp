@@ -33,6 +33,7 @@ struct FrameView {
     uint64_t serial;
 };
 #endif
+static LiveMode live;
 struct Session {
     Host host;
     ComPtr<ID3D12Device> dev;
@@ -137,6 +138,10 @@ struct Session {
     void work() {
         auto deadline = GetTickCount64()+60000;
         Warmup startup;
+#ifdef RRXX_DIRECT_D3D12
+        ProfileProof proof;
+        RRXXTuning first{};
+#endif
         auto root = host.session.parent_path().parent_path();
         auto luid = dev->GetAdapterLuid();
         ComPtr<IDXGIFactory4> factory;
@@ -151,9 +156,6 @@ struct Session {
         neural = choice.model != Model::None;
 #ifdef RRXX_GRAPHICS_TEST_MODES
         transport = fs::exists(root/"transport.flag");
-#ifdef RRXX_DIRECT_D3D12
-        if (!transport) { status("Stock"); return; }
-#endif
 #endif
         status("Starting");
         if (stop || !host.start(choice,luid,GetCurrentProcessId(),inventory.signedDigest)) { status("HostFailed"); return; }
@@ -169,13 +171,20 @@ struct Session {
         auto ack = host.build(b);
         if (!ack || !open(*ack)) { status("BuildFailed"); return; }
         status("Pending");
-        ready = true;
         verified = transport;
+        ready = true;
         while (!stop && !failed && host.alive()) {
+#ifdef RRXX_DIRECT_D3D12
+            // A menu may have no depth for minutes. Warmup starts with the first valid pair.
+            if (!submitted) deadline=GetTickCount64()+60000;
+#endif
             if (!warm && GetTickCount64() >= deadline) { status("WarmupTimeout"); return; }
             if (WaitForSingleObject(wake,100) != WAIT_OBJECT_0) continue;
             if (stop) break;
             const auto frame = message;
+#ifdef RRXX_DIRECT_D3D12
+            if (frame.n==1) first=frame.tuning;
+#endif
             if (rebuilding) {
                 warm = false;
                 startup = {};
@@ -191,18 +200,31 @@ struct Session {
                        WaitForSingleObject(event,50) == WAIT_TIMEOUT) ok = host.alive();
                 CloseHandle(event);
                 if (!ok || !completed(frame.n,out->GetCompletedValue(),host.alive())) break;
-                warm = startup.sample(std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now()-sent).count(),verified);
+                warm = startup.sample(std::chrono::steady_clock::now()-sent,verified);
                 SetEvent(done);
             }
             // Only one packet can be outstanding. The render thread checks the GPU fence separately.
             if (frame.n == 2 || frame.n%300 == 0 || (!verified && frame.n%60 == 0)) {
+#ifdef RRXX_DIRECT_D3D12
+                if (!transport) {
+                    std::ifstream file(dir/"OptiScaler.log");
+                    std::string log{std::istreambuf_iterator<char>(file),{}};
+                    bool ok=proof.check(log,choice.model,first,frame.n>1);
+                    if (proof.truncated || (!ok && (verified || frame.n>=1200))) {
+                        verified=false;
+                        status("Unverified");
+                        return;
+                    }
+                    verified=ok;
+                }
+#else
                 if (!verified) {
                     std::ifstream f(dir/"OptiScaler.log");
                     std::string log{std::istreambuf_iterator<char>(f),{}};
                     verified = proven(log,choice.model);
                     if (!verified && frame.n >= 1200) { status("Unverified"); return; }
                 }
+#endif
                 status(!verified || !delivered ? "Pending" : transport ? "Transport" : neural ? "DLSS5" : "DLAA");
             }
         }
@@ -210,8 +232,61 @@ struct Session {
     }
 
 #ifdef RRXX_DIRECT_D3D12
+    void invalidate() {
+        copies.reset();
+        timeline.reset=true;
+    }
+    void miss() {
+        invalidate();
+        ++misses;
+        if (++strikes>=3) failed=true;
+    }
+    void evaluate(const DirectFrame& f,const RRXXTuning& tuning) {
+        auto& t=timeline;
+        if (t.pending) {
+            if (WaitForSingleObject(done,0)!=WAIT_OBJECT_0) {
+                if (GetTickCount64()-since>(warm ? 1000u : 60000u)) failed=true;
+                return;
+            }
+            if (!completed(t.sequence,out->GetCompletedValue(),!failed)) { failed=true; return; }
+            t.finish(f.serial,t.sequence,t.sequence,true,t.generation);
+        }
+        if (!copies.prepareGuides(f,false)) { t.reset=true; return; }
+        ID3D12Resource* targets[]={textures[0].Get(),textures[1].Get(),textures[2].Get(),textures[3].Get()};
+        const auto timely=[&]{return withinBudget(Clock::now()-f.start);};
+        if (!timely() || !t.begin(f.serial)) { invalidate(); return; }
+        bool active=warm && verified;
+        since=GetTickCount64();
+        sent=f.start;
+        if (!copies.submitInputs(f,targets,false) || FAILED(f.queue->Signal(in.Get(),t.sequence)) ||
+            (active && FAILED(out->SetEventOnCompletion(t.sequence,done)))) { failed=true; return; }
+        message={};
+        message.n=t.sequence;
+        message.tuning=tuning;
+        message.reset=t.reset;
+        SetEvent(wake);
+        if (!active) return;
+        auto remaining=f.start+std::chrono::milliseconds(12)-Clock::now();
+        auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+        if (WaitForSingleObject(done,ms>0 ? DWORD(ms) : 0)!=WAIT_OBJECT_0) { miss(); return; }
+        if (!t.finish(f.serial,t.sequence,out->GetCompletedValue(),!failed,f.epoch)) { failed=true; return; }
+        auto accept=[&] {
+            Request now{};
+            RRXXGetGraphicsRequest(2,&now);
+            return now.mode==request.mode && now.nr==live.selected.nr &&
+                !std::memcmp(&now.tuning,&tuning,sizeof(tuning)) &&
+                completed(t.sequence,out->GetCompletedValue(),!failed && !stop) &&
+                canCompose(f.serial,t.serial,directEpoch(),t.generation,verified,
+                           acceptsDepth(f.depth.stamp,f.serial,f.epoch),timely());
+        };
+        if (!timely() || !copies.compose(f,textures[FEED_OUTPUT].Get(),accept)) { miss(); return; }
+        strikes=0;
+        ++delivered;
+        RRXXRecordOutput(f.present,neural);
+    }
     void process(const DirectFrame& f, const RRXXTuning& tuning) {
-        if (!ready || failed || !transport) return;
+        if (!ready || failed) return;
+        if (!transport) { evaluate(f,tuning); return; }
         if (compared >= 120) {
             static const bool trace=GetEnvironmentVariableW(L"RRXX_MOTION_TRACE",nullptr,0)!=0;
             if (trace) copies.prepareGuides(f,true);
@@ -236,7 +311,7 @@ struct Session {
         if (!t.begin(f.serial)) return;
         since=GetTickCount64();
         sent=f.start;
-        if (!copies.submitInputs(f,targets) || FAILED(f.queue->Signal(in.Get(),t.sequence)) ||
+        if (!copies.submitInputs(f,targets,true) || FAILED(f.queue->Signal(in.Get(),t.sequence)) ||
             (warm && FAILED(out->SetEventOnCompletion(t.sequence,done)))) { failed=true; return; }
         message={};
         message.n=t.sequence;
@@ -313,23 +388,25 @@ static effect_runtime* active{};
 #endif
 static Session* current{};
 static uint64_t last{};
-static LiveMode live;
 static std::atomic<const char*> state{"Stock"};
 extern "C" __declspec(dllexport) const char* RRXXTemporalStatus() {
     return state.load();
 }
 #ifdef RRXX_DIRECT_D3D12
 static fs::path directSession;
-static uint64_t epoch{1};
+static std::recursive_mutex directLock;
+static std::atomic_uint64_t epoch{1};
 uint64_t directEpoch() noexcept { return epoch; }
 
-void configureDirect(fs::path session, bool) { directSession=std::move(session); }
+void configureDirect(fs::path session) { directSession=std::move(session); }
 
 void retireDirect() noexcept {
+    std::lock_guard guard(directLock);
     state="Stock";
     if (!current) return;
     if (!current->stop.exchange(true)) {
         ++epoch;
+        current->invalidate();
         current->host.cancel();
         SetEvent(current->wake);
     }
@@ -338,31 +415,54 @@ void retireDirect() noexcept {
         current=nullptr;
     }
 }
+void shutdownDirect() noexcept {
+    Session* retiring{};
+    {
+        std::lock_guard guard(directLock);
+        directSession.clear();
+        retireDirect();
+        retiring=current;
+        current=nullptr;
+    }
+    delete retiring;
+}
 void reconcileDirect(const Request& request, bool sceneEligible) noexcept {
+    std::lock_guard guard(directLock);
     state="Stock";
-    const bool changed=live.select(request);
+    const auto previous=live.effective();
+    const bool changed=live.select(request) || rebuildProfile(previous.tuning,request.tuning,previous.nr);
     if (current && (changed || current->stop || current->failed || !sceneEligible)) {
         if (!changed && !current->stop && current->failed) live.fail(current->neural);
         retireDirect();
     }
 }
 void skipDirect() noexcept {
+    std::lock_guard guard(directLock);
     Request request{};
     RRXXGetGraphicsRequest(2,&request);
     reconcileDirect(request,true);
-    if (current) current->timeline.reset=true;
+    if (current) current->invalidate();
 }
 void processDirect(const DirectFrame& f) noexcept try {
+    std::lock_guard guard(directLock);
     captureDepth(f);
     const auto request=live.effective();
-    if (request.mode==Mode::Off || directSession.empty()) return;
+    if (request.mode==Mode::Off || directSession.empty() || f.epoch!=epoch) return;
     if (current && (current->stop || current->dev.Get()!=f.device)) { retireDirect(); return; }
     if (!current) {
         current=new Session(directSession,f.device,request,f.width,f.height);
         current->timeline.generation=epoch;
     }
+    const auto prior=current->delivered.load();
     current->process(f,request.tuning);
-    state="Transport test";
+    if (current->delivered!=prior)
+        state=current->neural ? "DLAA + DLSS 5 active" :
+              live.selected.nr ? "DLAA only. DLSS 5 unavailable." : "DLAA active";
+    else if (!current->ready) state="Stock | Starting helper. Changes queued.";
+    else if (current->transport) state="Transport test";
+    else if (!current->verified) state="Stock | Verifying output. Keep Temporal selected and wait for LIVE.";
+    else if (!current->warm) state="Stock | Warming up. Wait for LIVE to compare.";
+    else state="Stock (frame skipped)";
 } catch (...) {
     retireDirect();
 }

@@ -3112,7 +3112,7 @@ index 4ede107..968c1bd 100644
  
  SettingsDialog::~SettingsDialog() {}
  
-@@ -156,12 +212,409 @@ static rex::ui::VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
+@@ -156,12 +212,410 @@ static rex::ui::VirtualKey ImGuiKeyToVirtualKey(ImGuiKey key) {
    }
  }
  
@@ -3274,7 +3274,8 @@ index 4ede107..968c1bd 100644
 +        rex::cvar::SetFlagByName("rrxx_dlss5", next == "nr" ? "true" : "false");
 +        set("rrxx_temporal", next == "off" ? "off" : "dlaa");
 +      });
-+      auto addon = GetModuleHandleW(L"rrxx_graphics.addon64");
++      auto exe = GetModuleHandleW(nullptr);
++      auto addon = GetProcAddress(exe,"RRXX_DIRECT_D3D12_V1") ? exe : GetModuleHandleW(L"rrxx_graphics.addon64");
 +      auto status = addon ? reinterpret_cast<const char* (*)()>(
 +          GetProcAddress(addon,"RRXXTemporalStatus")) : nullptr;
 +      const char* output = !installed ? "Install graphics components in the launcher." :
@@ -3523,7 +3524,7 @@ index 4ede107..968c1bd 100644
      category_set.insert(entry.category);
    }
  
-@@ -199,13 +586,19 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
+@@ -199,13 +587,19 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
    const std::string search(search_buf_);
    const bool searching = !search.empty();
  
@@ -3544,7 +3545,7 @@ index 4ede107..968c1bd 100644
    // Search bar at the top (full width).
    ImGui::SetNextItemWidth(-1.0f);
    ImGui::InputText("##search", search_buf_, sizeof(search_buf_));
-@@ -291,6 +684,8 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
+@@ -291,6 +685,8 @@ void SettingsDialog::OnDraw(ImGuiIO& /*io*/) {
  
    ImGui::BeginChild("##cvars", ImVec2(0, -30.0f), false);
    for (auto& entry : registry) {
