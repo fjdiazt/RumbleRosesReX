@@ -5,6 +5,10 @@
 namespace rrxx::graphics {
 namespace fs = std::filesystem;
 
+bool copyHostFile(const fs::path& relative, bool systemDxgi) {
+    return !systemDxgi || _wcsicmp(relative.c_str(), L"dxgi.dll") != 0;
+}
+
 void SessionCopies::copy(const fs::path& source, const fs::path& dest) {
     fs::copy_file(source,dest); // Never take ownership of an existing file.
     if (!_wcsicmp(dest.extension().c_str(),L".dll")) binaries.push_back(dest);
@@ -76,11 +80,18 @@ bool Host::start(Choice choice, LUID adapter, DWORD pid, const std::string& sign
     auto dir = directory = reserveHost(session/(choice.model == Model::None ? "aa" : "nr"));
     if (dir.empty()) return false;
     auto source = root/"host";
+    bool systemDxgi = false;
+#ifdef RRXX_GRAPHICS_TEST_MODES
+    wchar_t value[2]{};
+    systemDxgi = GetEnvironmentVariableW(L"RRXX_TEST_SYSTEM_DXGI", value, 2) == 1 && value[0] == L'1';
+#endif
     if (!fs::create_directory(dir)) return false;
     for (const auto& file : fs::recursive_directory_iterator(source)) {
         if (cancelled() || (GetFileAttributesW(file.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
             return false;
-        auto target = dir/file.path().lexically_relative(source);
+        const auto relative = file.path().lexically_relative(source);
+        if (!copyHostFile(relative, systemDxgi)) continue;
+        auto target = dir/relative;
         if (file.is_directory()) fs::create_directory(target);
         else copies.copy(file.path(),target);
     }

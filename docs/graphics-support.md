@@ -4,6 +4,17 @@
 
 ## D3D12 test runs
 
+### Windows DXGI helper experiment
+
+RTX 4090, 2560×1440 bilinear, render scale 2, blur off. The PR #17 control delivered DLAA and the module check rejected its local ReShade DXGI. Omitting that proxy from the private helper only gave these consecutive status snapshots.
+
+| Mode | Game / helper PID | Delivered | Reported timeouts |
+|---|---|---|---|
+| DLAA | 115680 / 76596 | 267 → 567 | 0 |
+| DLAA + FP16 | 3252 / 70200 | 269 → 569 | 0 |
+
+Both helper snapshots showed System32 DXGI and the matching session OptiScaler DLL. Both recorded the same adapter LUID, DLSS creation and tuning. FP16 also recorded the pinned model digest, feature 18 success and a 256-sample timing window. Both games still used ReShade for the scene guides. This establishes helper operation only.
+
 ### Live F4 controls
 
 The installed test client loads before native device creation, including when Temporal starts Off. Off stops the helper and keeps the client available. DLAA and DLSS 5 use a fresh helper and temporal history on each switch. Check the line below Temporal for actual output. Stock frames remain visible during startup. Initializing and verifying the model can take tens of seconds. Background blur defaults to Off and can be toggled independently.

@@ -5,6 +5,11 @@
 #pragma comment(lib, "dxgi")
 using namespace rrxx::graphics;
 int wmain(int argc, wchar_t** argv) {
+    assert(copyHostFile("dxgi.dll", false));
+    assert(!copyHostFile("DXGI.dll", true));
+    assert(copyHostFile("winmm.dll", true));
+    assert(copyHostFile("OptiScaler/plugins/data.bin", true));
+    assert(copyHostFile("plugins/dxgi.dll", true));
     assert(!completed(7,UINT64_MAX,true));
     assert(!completed(7,6,true));
     assert(!completed(7,7,false));

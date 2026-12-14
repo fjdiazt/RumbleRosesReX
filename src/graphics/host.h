@@ -8,6 +8,7 @@
 
 namespace rrxx::graphics {
 static_assert(FEED_IPC_VERSION == 0x5252000Cu);
+bool copyHostFile(const std::filesystem::path& relative, bool systemDxgi);
 std::filesystem::path reserveHost(const std::filesystem::path& base);
 inline bool validPeer(uint32_t version, LUID game, LUID host) {
     return version == FEED_IPC_VERSION && game.LowPart == host.LowPart && game.HighPart == host.HighPart;
