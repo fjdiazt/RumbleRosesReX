@@ -1,4 +1,8 @@
 #include "bootstrap.h"
+#ifdef RRXX_DIRECT_D3D12
+#include "direct.h"
+#include <d3d12sdklayers.h>
+#endif
 #include "qualified.h"
 #include <windows.h>
 #include <fstream>
@@ -11,6 +15,7 @@ static PresentInfoV1 info{};
 static Request settings;
 static bool loadedClient{};
 
+#ifndef RRXX_DIRECT_D3D12
 void beforeOverlay(uint32_t width, uint32_t height, bool (*submitScene)()) {
     if (!loadedClient) return;
     uint64_t frame;
@@ -25,6 +30,25 @@ void beforeOverlay(uint32_t width, uint32_t height, bool (*submitScene)()) {
         GetProcAddress(addon,"RRXXBeforeOverlay")) : nullptr;
     if (render) render(frame,submitScene());
 }
+#else
+extern "C" __declspec(dllexport) const char RRXX_DIRECT_D3D12_V1[] = "1";
+bool beginDirect(DirectFrame& f, bool aligned) noexcept {
+    static uint64_t last{};
+    Request req;
+    PresentInfoV1 p;
+    {
+        std::lock_guard guard(mutex);
+        req = settings;
+        p = info;
+    }
+    const bool fits = aligned && shouldSplit(p,f.width,f.height,last,loadedClient);
+    reconcileDirect(req,fits);
+    if (!fits || req.mode == Mode::Off || !req.tuning.valid()) return false;
+    f.serial = f.present = last = p.frame;
+    f.start = Clock::now();
+    return true;
+}
+#endif
 
 void updateRequest(Request request) {
     std::lock_guard guard(mutex);
@@ -113,6 +137,17 @@ bool startClient(const fs::path& root, Request request, bool native) noexcept tr
     auto src = root / "client";
     auto session = root / "sessions" / (std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
     fs::create_directories(session);
+#ifdef RRXX_DIRECT_D3D12
+    if (!fs::exists(root/"transport.flag")) { CloseHandle(lock); return false; }
+    if (fs::exists(root/"validation.flag")) {
+        Microsoft::WRL::ComPtr<ID3D12Debug> debug;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) debug->EnableDebugLayer();
+    }
+    configureDirect(session,true);
+    updateRequest(request);
+    loadedClient = true;
+    return true;
+#else
     auto dir = session / "client";
     fs::copy(src,dir,fs::copy_options::recursive);
     std::ifstream in(dir/"ReShade.ini");
@@ -131,5 +166,6 @@ bool startClient(const fs::path& root, Request request, bool native) noexcept tr
     if (!loaded) { updateRequest({}); CloseHandle(lock); }
     loadedClient = loaded != nullptr;
     return loadedClient;
+#endif
 } catch (...) { return false; }
 }

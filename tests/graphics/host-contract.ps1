@@ -9,4 +9,5 @@ $ipc=Get-Content "$FeedRoot/src/feed_ipc.h" -Raw
 if ($ipc -notmatch 'FEED_IPC_VERSION\s+0x5252000C') { throw 'Stock version accepted' }
 if (!$ipc.Contains('RRXXTuning tuning;') -or !$text.Contains('RRXXTuneV1') -or
     !$text.Contains('!tune(&fm.tuning)')) { throw 'Missing live tuning contract' }
+if ($text -notmatch 'D3D12_BOX box = \{ 0, 0, 0, h\.width, h\.height, 1 \}') { throw 'Incomplete transport region' }
 'Host source contract OK'

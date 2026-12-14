@@ -1,5 +1,5 @@
 param($LocalFiles="$PWD/out/discovery/packages", $Model="$PWD/out/dlss-probe/dx-bridge/game/host64/nvngx_dlssnr.dll",
-      [switch]$StageTest)
+      [switch]$StageTest,[switch]$DirectProbe)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PWD "out/graphics/check-$([guid]::NewGuid())"
 $dest = "$root/rrxx-graphics"
@@ -11,11 +11,13 @@ New-Item -ItemType Directory "$root/game" | Out-Null
 'game-test' | Set-Content "$root/game/rumble_roses_xx.exe"
 if ($StageTest) {
   $build="$PWD/out/graphics/game-ON"
+  $addon="$build/rrxx_graphics.addon64"
+  if ($DirectProbe) { $build="$PWD/out/graphics/game-direct" }
   if (!(Select-String -Quiet -LiteralPath "$build/CMakeCache.txt" -Pattern '^RRXX_GRAPHICS_TEST_MODES:BOOL=ON$')) {
     throw 'Expected isolated graphics test build'
   }
   Copy-Item "$build/rumble_roses_xx.exe","$build/*.dll" "$root/game" -Force
-  Copy-Item "$build/rrxx_graphics.addon64","$PWD/out/graphics/feeder/host/dlss5-feed-host64.exe" "$root/pkg" -Force
+  Copy-Item $addon,"$PWD/out/graphics/feeder/host/dlss5-feed-host64.exe" "$root/pkg" -Force
   $opti="$PWD/out/graphics/optisrc/x64/Release/OptiScaler.dll"
   if (![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($opti)).Contains('RRXXTuneV1')) {
     throw 'Build OptiScaler with dlss5/optiscaler-rrxx.patch first'

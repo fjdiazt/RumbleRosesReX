@@ -1,16 +1,86 @@
 diff --git a/src/reblue/gpu/present.cpp b/src/reblue/gpu/present.cpp
-index 988fa6d..f69aa79 100644
+index 988fa6d..321cfa8 100644
 --- a/src/reblue/gpu/present.cpp
 +++ b/src/reblue/gpu/present.cpp
-@@ -13,2 +13,5 @@
+@@ -12,7 +12,14 @@
+ #if defined(SVR_NATIVE_RENDERER)
  #include "ufc_command_stream.h"
 +#ifdef RRXX_GRAPHICS
 +extern "C" void RRXXRecordPresent(unsigned, unsigned, unsigned, unsigned, bool);
 +#endif
  #include "ufc_frame_diag.h"
-@@ -370,2 +373,5 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
+ #endif
+ #include "gpu/frame.h"
++#ifdef RRXX_DIRECT_D3D12
++#include <plume_d3d12.h>
++#include "graphics/direct.h"
++#endif
+
+ #include <algorithm>
+@@ -177,4 +184,7 @@ void PaceFrame(bool idle = false) {
+
+ void AbandonFrame(VideoState &s, std::unique_lock<VideoMutex> &lock) {
++#ifdef RRXX_DIRECT_D3D12
++  rrxx::graphics::skipDirect();
++#endif
+   s.frame_present_committed = true;
+   if (!s.command_list_open)
+@@ -188,4 +198,7 @@ void AbandonFrame(VideoState &s, std::unique_lock<VideoMutex> &lock) {
+
+ void RebuildSwapChain(VideoState &s) {
++#ifdef RRXX_DIRECT_D3D12
++  rrxx::graphics::retireDirect();
++#endif
+   SubmitOpenListLocked(s);
+   for (u32 i = 0; i < kNumFrames; ++i) {
+@@ -369,4 +382,7 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
+                    EnsureFsrSurfaceLocked(s, s.fsr_input, rt->width, rt->height, "fsr-input") &&
                     EnsureFsrSurfaceLocked(s, s.fsr_target, fit_w, fit_h, "fsr-target");
 +#ifdef RRXX_GRAPHICS
 +  RRXXRecordPresent(rt->width, rt->height, fit_w, fit_h, fsr);
 +#endif
    if (fsr) {
+     RecordFsrPassLocked(s, s.fsr_input, s.gamma_correction_pipeline.get(), gamma_src_desc, 0,
+@@ -422,4 +438,26 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
+   s.command_list->drawInstanced(3, 1, 0, 0);
+
++#ifdef RRXX_DIRECT_D3D12
++  auto *device = static_cast<plume::D3D12Device *>(s.device.get())->d3d;
++  auto *queue = static_cast<plume::D3D12CommandQueue *>(s.queue.get())->d3d;
++  auto *color = static_cast<plume::D3D12Texture *>(back)->d3d;
++  rrxx::graphics::DirectFrame scene{device, queue, color, swap_w, swap_h};
++  const auto desc = color->GetDesc();
++  if (rrxx::graphics::beginDirect(scene, !off_x && !off_y &&
++        desc.Width == swap_w && desc.Height == swap_h && desc.SampleDesc.Count == 1 &&
++        desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM &&
++        queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT)) {
++    const bool submitted = rrxx::graphics::splitScene([&] {
++      s.command_list->setFramebuffer(nullptr);
++      const auto count = SvrListSplits();
++      SvrSplitListIfDueLocked(s, 1);
++      return s.command_list_open && SvrListSplits() != count;
++    }, [&] { s.command_list->setFramebuffer(back_fb); });
++    if (submitted)
++      rrxx::graphics::processDirect(scene);
++    else
++      rrxx::graphics::skipDirect();
++  }
++#endif
+   s.command_list->setViewports(plume::RenderViewport(
+       0.0f, 0.0f, static_cast<float>(swap_w), static_cast<float>(swap_h)));
+@@ -636,4 +674,7 @@ void Video::PresentOverlayFrame() {
+   if (!s.swap_chain || s.ready)
+     return;
++#ifdef RRXX_DIRECT_D3D12
++  rrxx::graphics::skipDirect();
++#endif
+
+   const bool resize_requested =
+@@ -646,4 +687,7 @@ void Video::PresentOverlayFrame() {
+       }
+     }
++#ifdef RRXX_DIRECT_D3D12
++    rrxx::graphics::retireDirect();
++#endif
+     s.framebuffers.clear();
+     if (!s.swap_chain->resize() || !BuildFramebuffers(s) ||

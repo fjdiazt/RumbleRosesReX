@@ -2,7 +2,12 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#ifdef RRXX_DIRECT_D3D12
+#include "direct.h"
+#include <d3d12sdklayers.h>
+#else
 #include <reshade.hpp>
+#endif
 #include "frame.h"
 #include "bootstrap.h"
 #include <atomic>
@@ -13,10 +18,13 @@
 #include <chrono>
 #include <iterator>
 
+#ifndef RRXX_DIRECT_D3D12
 using namespace reshade::api;
+#endif
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 namespace rrxx::graphics {
+#ifndef RRXX_DIRECT_D3D12
 using U = resource_usage;
 struct FrameView {
     command_queue* queue;
@@ -24,6 +32,7 @@ struct FrameView {
     resource color, depth, motion;
     uint64_t serial;
 };
+#endif
 struct Session {
     Host host;
     ComPtr<ID3D12Device> dev;
@@ -47,6 +56,28 @@ struct Session {
     Choice choice{};
     Adapter adapter{};
     std::string modelHash;
+#ifdef RRXX_DIRECT_D3D12
+    DirectCopies copies;
+    uint64_t compared{};
+    void reportValidation() {
+        ComPtr<ID3D12InfoQueue> messages;
+        if (FAILED(dev.As(&messages))) return;
+        std::ofstream report(host.session/"validation.log");
+        unsigned errors=0;
+        for (UINT64 i=0; i<messages->GetNumStoredMessages(); ++i) {
+            SIZE_T bytes{};
+            if (FAILED(messages->GetMessage(i,nullptr,&bytes))) return;
+            std::vector<unsigned char> data(bytes);
+            auto msg=reinterpret_cast<D3D12_MESSAGE*>(data.data());
+            if (FAILED(messages->GetMessage(i,msg,&bytes))) return;
+            if (msg->Severity<=D3D12_MESSAGE_SEVERITY_ERROR) {
+                ++errors;
+                report << msg->pDescription << '\n';
+            }
+        }
+        report << "errors=" << errors << '\n';
+    }
+#endif
 
     Session(fs::path session, ID3D12Device* d, Request req, uint32_t width, uint32_t height)
         : dev(d), w(width), h(height), request(req) {
@@ -120,6 +151,9 @@ struct Session {
         neural = choice.model != Model::None;
 #ifdef RRXX_GRAPHICS_TEST_MODES
         transport = fs::exists(root/"transport.flag");
+#ifdef RRXX_DIRECT_D3D12
+        if (!transport) { status("Stock"); return; }
+#endif
 #endif
         status("Starting");
         if (stop || !host.start(choice,luid,GetCurrentProcessId(),inventory.signedDigest)) { status("HostFailed"); return; }
@@ -175,6 +209,37 @@ struct Session {
         if (!stop) status("HostLost");
     }
 
+#ifdef RRXX_DIRECT_D3D12
+    void process(const DirectFrame& f, const RRXXTuning& tuning) {
+        if (!ready || failed || !transport || compared >= 120) return;
+        auto& t=timeline;
+        if (t.pending) {
+            if (WaitForSingleObject(done,0) != WAIT_OBJECT_0) {
+                if (GetTickCount64()-since > (warm ? 1000u : 60000u)) failed=true;
+                return;
+            }
+            const auto returned=out->GetCompletedValue();
+            const auto serial=t.serial;
+            t.finish(f.serial,t.sequence,returned,!failed,t.generation);
+            const bool match=completed(t.sequence,returned,!failed) && copies.copyOutput(f,textures[FEED_OUTPUT].Get());
+            std::ofstream log(host.session/"transport.csv",std::ios::app);
+            log << serial << ',' << t.sequence << ',' << returned << ',' << match << '\n';
+            if (!match || !log) { reportValidation(); failed=true; return; }
+            if (++compared == 120) { reportValidation(); return; }
+        }
+        ID3D12Resource* targets[]={textures[0].Get(),textures[1].Get(),textures[2].Get(),textures[3].Get()};
+        if (!t.begin(f.serial)) return;
+        since=GetTickCount64();
+        sent=f.start;
+        if (!copies.submitInputs(f,targets) || FAILED(f.queue->Signal(in.Get(),t.sequence)) ||
+            (warm && FAILED(out->SetEventOnCompletion(t.sequence,done)))) { failed=true; return; }
+        message={};
+        message.n=t.sequence;
+        message.tuning=tuning;
+        message.reset=true;
+        SetEvent(wake);
+    }
+#else
     void process(const FrameView& f, const RRXXTuning& tuning) {
         if (!ready || failed) return;
         auto& t = timeline;
@@ -235,9 +300,12 @@ struct Session {
         if (record && !transport) record(f.serial,neural);
 #endif
     }
+#endif
 };
 
+#ifndef RRXX_DIRECT_D3D12
 static effect_runtime* active{};
+#endif
 static Session* current{};
 static uint64_t last{};
 static LiveMode live;
@@ -245,6 +313,53 @@ static std::atomic<const char*> state{"Stock"};
 extern "C" __declspec(dllexport) const char* RRXXTemporalStatus() {
     return state.load();
 }
+#ifdef RRXX_DIRECT_D3D12
+static fs::path directSession;
+static uint64_t epoch{1};
+
+void configureDirect(fs::path session, bool) { directSession=std::move(session); }
+
+void retireDirect() noexcept {
+    state="Stock";
+    if (!current) return;
+    if (!current->stop.exchange(true)) {
+        ++epoch;
+        current->host.cancel();
+        SetEvent(current->wake);
+    }
+    if (current->retired) {
+        delete current;
+        current=nullptr;
+    }
+}
+void reconcileDirect(const Request& request, bool sceneEligible) noexcept {
+    state="Stock";
+    const bool changed=live.select(request);
+    if (current && (changed || current->stop || current->failed || !sceneEligible)) {
+        if (!changed && !current->stop && current->failed) live.fail(current->neural);
+        retireDirect();
+    }
+}
+void skipDirect() noexcept {
+    Request request{};
+    RRXXGetGraphicsRequest(2,&request);
+    reconcileDirect(request,true);
+    if (current) current->timeline.reset=true;
+}
+void processDirect(const DirectFrame& f) noexcept try {
+    const auto request=live.effective();
+    if (request.mode==Mode::Off || directSession.empty()) return;
+    if (current && (current->stop || current->dev.Get()!=f.device)) { retireDirect(); return; }
+    if (!current) {
+        current=new Session(directSession,f.device,request,f.width,f.height);
+        current->timeline.generation=epoch;
+    }
+    current->process(f,request.tuning);
+    state="Transport test";
+} catch (...) {
+    retireDirect();
+}
+#else
 // render_effects synchronously calls onEffects on this thread.
 static std::recursive_mutex mutex;
 extern "C" __declspec(dllexport) void RRXXBeforeOverlay(uint64_t frame, bool submitted) {
@@ -371,4 +486,5 @@ void destroy(effect_runtime* rt) {
     live = {};
     last = 0;
 }
+#endif
 }

@@ -260,7 +260,7 @@ class RumbleRosesXxApp : public rex::ReXApp {
           drawer->ClearCapture();
         return;
       }
-#ifdef RRXX_GRAPHICS
+#if defined(RRXX_GRAPHICS) && !defined(RRXX_DIRECT_D3D12)
       rrxx::graphics::beforeOverlay(w, h, [] {
         // Submit the scene without waiting. The overlay's fenced submit covers both lists.
         const auto splits = bd::gpu::SvrListSplits();

@@ -1,5 +1,5 @@
 diff --git a/host/dlss5-feed-host64.cpp b/host/dlss5-feed-host64.cpp
-index 2b8c618..5b500ef 100644
+index 2b8c618..6819366 100644
 --- a/host/dlss5-feed-host64.cpp
 +++ b/host/dlss5-feed-host64.cpp
 @@ -1049,9 +1049,9 @@ static UINT64 EndCommands()
@@ -70,8 +70,11 @@ index 2b8c618..5b500ef 100644
 +            if (FAILED(h.queue->Wait(h.fence_in, fm.n))) { failed_frame = true; break; }
 
              bool done = false;
-@@ -3713,6 +3709,5 @@ static int Serve(DWORD game_pid)
-                     D3D12_BOX box = { 0, 0, 0, h.width / 2, h.height, 1 };
+@@ -3711,8 +3707,7 @@ static int Serve(DWORD game_pid)
+                     dst.pResource = h.tex[FEED_OUTPUT];
+                     dst.Type      = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+-                    D3D12_BOX box = { 0, 0, 0, h.width / 2, h.height, 1 };
++                    D3D12_BOX box = { 0, 0, 0, h.width, h.height, 1 };
                      h.list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
 -                    EndCommands();
 -                    done = true;
