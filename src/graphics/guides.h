@@ -21,6 +21,33 @@ struct DepthCandidate {
     bool reverse{};
 };
 struct DirectFrame;
+inline bool consecutive(uint64_t prev,uint64_t next,bool sameEpoch,bool cut) {
+    return prev && next && next==prev+1 && sameEpoch && !cut;
+}
+enum class MotionSource { Unavailable, Renderer, Estimated };
+struct MotionStats {
+    unsigned reliable,covered,highCost,moving;
+    uint64_t begin,end;
+    // 320x180 tiles. Reject low confidence, sparse menu depth and large appearance changes.
+    bool valid() const { return reliable>=28800 && covered>=34560 && highCost<8640; }
+};
+class Motion {
+    template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
+    Ptr<ID3D12RootSignature> root;
+    Ptr<ID3D12PipelineState> stages[3];
+    Ptr<ID3D12DescriptorHeap> views;
+    Ptr<ID3D12Resource> plane[9],readback;
+    Ptr<ID3D12QueryHeap> timestamps;
+    uint64_t serial{},epoch{};
+    bool swap{};
+    bool init(ID3D12Device*);
+public:
+    MotionSource recordMotion(ID3D12GraphicsCommandList*,const DirectFrame&,ID3D12Resource* depth);
+    bool result(const DirectFrame&,MotionStats&);
+    ID3D12Resource* vectors() const { return plane[7].Get(); }
+    ID3D12Resource* tiles() const { return plane[6].Get(); }
+    void reset() { serial=0; }
+};
 class Guides {
     template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
     Ptr<ID3D12RootSignature> root;

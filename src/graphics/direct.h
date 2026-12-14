@@ -53,6 +53,7 @@ class DirectCopies {
     Ptr<ID3D12Resource> readback;
     Ptr<ID3D12CommandQueue> queue;
     Guides guides;
+    Motion motion;
     UINT64 value{}, bytes{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     bool open(const DirectFrame&);
@@ -61,7 +62,8 @@ class DirectCopies {
     void capture(ID3D12Resource* source, UINT64 offset);
 public:
     float depthSample(const DirectFrame&);
-    void diagnose(const DirectFrame&);
+    void diagnose(const DirectFrame&, ID3D12Resource* vectors=nullptr);
+    bool prepareGuides(const DirectFrame&, bool trace);
     ~DirectCopies();
     bool submitInputs(const DirectFrame&, ID3D12Resource* const* targets);
     bool copyOutput(const DirectFrame&, ID3D12Resource* output);

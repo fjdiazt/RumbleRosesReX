@@ -4,6 +4,19 @@
 
 ## D3D12 test runs
 
+### Estimated motion
+
+The pinned renderer binds one colour target and exposes no verified velocity plane. The Direct test uses pre-F4 luma and forward depth at full, half and quarter resolution. Search spans ±19 pixels per axis. Vectors map current pixels to previous pixels, right and down positive. No jitter. Reject frames below 50% reliable tiles, below 60% non-clear coverage or at least 15% high-cost tiles. Reset on gaps and failed pairs. This can reject real gameplay.
+
+RTX 4090 synthetic GPU readbacks returned (−8,+4) for a rectangle moving (+8,−4), zero for the background and invalid for revealed foreground and a hard cut. With `transport.flag` and `RRXX_MOTION_TRACE=1`, Singles PID 72780 gave these mean absolute RGB errors on every third pixel per axis. Lower is better.
+
+| Current serial | Scene | No warp | Estimated | Sign reversed |
+|---|---|---:|---:|---:|
+| 4681 | Camera pan | 11.95 | 2.01 | 18.08 |
+| 5401 | Stationary camera, moving wrestlers | 5.26 | 1.40 | 7.63 |
+
+At serial 4867 the cut failed with 48,587 high-cost tiles out of 57,600. Across serials 4000–5310, 1,197 of 1,303 logged rows passed before adding an extra reset after rejection. Median and p95 estimator GPU times were 0.260 and 0.852 ms. This diagnostic includes readbacks, other running games and no neural composition. It measures guide direction and rejection only.
+
 ### Windows DXGI helper experiment
 
 RTX 4090, 2560×1440 bilinear, render scale 2, blur off. The PR #17 control delivered DLAA and the module check rejected its local ReShade DXGI. Omitting that proxy from the private helper only gave these consecutive status snapshots.

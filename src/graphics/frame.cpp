@@ -211,7 +211,12 @@ struct Session {
 
 #ifdef RRXX_DIRECT_D3D12
     void process(const DirectFrame& f, const RRXXTuning& tuning) {
-        if (!ready || failed || !transport || compared >= 120) return;
+        if (!ready || failed || !transport) return;
+        if (compared >= 120) {
+            static const bool trace=GetEnvironmentVariableW(L"RRXX_MOTION_TRACE",nullptr,0)!=0;
+            if (trace) copies.prepareGuides(f,true);
+            return;
+        }
         auto& t=timeline;
         if (t.pending) {
             if (WaitForSingleObject(done,0) != WAIT_OBJECT_0) {

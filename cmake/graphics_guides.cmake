@@ -7,4 +7,11 @@ function(rrxx_guides target native)
         DEPENDS "${root}/guides.hlsl" VERBATIM)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_sources(${target} PRIVATE "${root}/guides.cpp" "${header}")
+    foreach(entry Pyramid Match Expand)
+        set(header "${CMAKE_CURRENT_BINARY_DIR}/rrxx_${entry}.h")
+        add_custom_command(OUTPUT "${header}"
+            COMMAND "${dxc}" -T cs_6_0 -E ${entry} -O3 -WX -Fh "${header}" -Vn rrxx_${entry} "${root}/motion.hlsl"
+            DEPENDS "${root}/motion.hlsl" VERBATIM)
+        target_sources(${target} PRIVATE "${header}")
+    endforeach()
 endfunction()

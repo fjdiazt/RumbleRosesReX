@@ -54,7 +54,40 @@ void captureDepth(const DirectFrame& f) {
     once.diagnose(f);
 }
 
-void DirectCopies::diagnose(const DirectFrame& f) {
+bool DirectCopies::prepareGuides(const DirectFrame& f,bool trace) {
+    auto deadline=f.start+std::chrono::milliseconds(12);
+    bool ready=acceptsDepth(f.depth.stamp,f.serial,f.epoch) &&
+        (!value || fence->GetCompletedValue()==value) && open(f);
+    if (ready && !guides.recordDepth(list.Get(),f)) { list->Close(); ready=false; }
+    MotionStats stats{};
+    MotionSource source=MotionSource::Unavailable;
+    bool valid=false;
+    if (ready) {
+        source=motion.recordMotion(list.Get(),f,guides.depth());
+        ready=execute();
+        while (ready && fence->GetCompletedValue()<value && Clock::now()<deadline) SwitchToThread();
+        ready=ready && fence->GetCompletedValue()==value && Clock::now()<=deadline;
+        valid=ready && motion.result(f,stats) && source==MotionSource::Estimated;
+    }
+    if (!ready || (source==MotionSource::Estimated && !valid)) motion.reset();
+    if (trace) {
+        static std::ofstream log("motion.csv");
+        UINT64 hz{};
+        f.queue->GetTimestampFrequency(&hz);
+        log << f.serial << ',' << f.epoch << ',' << f.depth.stamp.sceneMatch << ',' << ready << ','
+            << int(source) << ',' << stats.reliable << ',' << stats.covered << ',' << stats.highCost
+            << ',' << stats.moving << ',' << (hz ? (stats.end-stats.begin)*1e6/hz : 0) << ','
+            << std::chrono::duration<double,std::micro>(Clock::now()-f.start).count() << ',' << valid << '\n';
+        if (!(f.serial%30)) log.flush();
+        if (ready && f.serial>=2600 && f.serial<=6500 && f.serial%120<2) {
+            DirectCopies once;
+            once.diagnose(f,source==MotionSource::Estimated ? motion.vectors() : nullptr);
+        }
+    }
+    return valid;
+}
+
+void DirectCopies::diagnose(const DirectFrame& f,ID3D12Resource* vectors) {
     if (!open(f)) return;
     auto depth=f.depth.texture;
     auto desc=depth->GetDesc();
@@ -66,7 +99,7 @@ void DirectCopies::diagnose(const DirectFrame& f) {
     f.device->GetCopyableFootprints(&color,0,1,0,&rgb,nullptr,nullptr,&count);
     D3D12_RESOURCE_DESC buffer{};
     buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
-    buffer.Width=base+count;
+    buffer.Width=base+count+(vectors ? count : 0);
     buffer.Height=buffer.DepthOrArraySize=buffer.MipLevels=buffer.SampleDesc.Count=1;
     buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
@@ -82,6 +115,10 @@ void DirectCopies::diagnose(const DirectFrame& f) {
     footprint=rgb;
     transition(list.Get(),f.color,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
     capture(f.color,base);
+    if (vectors) {
+        footprint.Footprint.Format=DXGI_FORMAT_R16G16_FLOAT;
+        capture(vectors,base+count);
+    }
     transition(list.Get(),f.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (!execute() || !wait()) return;
     void* ptr{};
