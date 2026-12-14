@@ -59,6 +59,7 @@ struct Session {
     std::string modelHash;
 #ifdef RRXX_DIRECT_D3D12
     DirectCopies copies;
+    uint64_t helperId{},helperStarted{},sessionEpoch=directEpoch();
     uint64_t compared{};
     void reportValidation() {
         ComPtr<ID3D12InfoQueue> messages;
@@ -106,6 +107,9 @@ struct Session {
         auto temp = host.session/"status.tmp";
         std::ofstream f(temp);
         f << "{\"schema\":1,\"pid\":" << GetCurrentProcessId()
+#ifdef RRXX_DIRECT_D3D12
+          << ",\"epoch\":" << sessionEpoch << ",\"helper\":" << helperId
+#endif
           << ",\"state\":\"" << state << "\",\"width\":" << w << ",\"height\":" << h
           << ",\"device\":" << adapter.device << ",\"requestedNr\":" << request.nr
           << ",\"model\":" << int(choice.model) << ",\"sha256\":\"" << modelHash
@@ -160,6 +164,10 @@ struct Session {
         status("Starting");
         if (stop || !host.start(choice,luid,GetCurrentProcessId(),inventory.signedDigest)) { status("HostFailed"); return; }
         auto dir = host.directory;
+#ifdef RRXX_DIRECT_D3D12
+        helperId=host.pid();
+        helperStarted=host.started();
+#endif
         if (neural) modelHash = digest(dir/"nvngx_dlssnr.dll");
         FeedBuild b{};
         b.width = w; b.height = h;
@@ -238,6 +246,7 @@ struct Session {
     }
     void miss() {
         invalidate();
+        ++directRow().timeouts;
         ++misses;
         if (++strikes>=3) failed=true;
     }
@@ -251,7 +260,7 @@ struct Session {
             if (!completed(t.sequence,out->GetCompletedValue(),!failed)) { failed=true; return; }
             t.finish(f.serial,t.sequence,t.sequence,true,t.generation);
         }
-        if (!copies.prepareGuides(f,false)) { t.reset=true; return; }
+        if (!copies.prepareGuides(f,false)) { ++directRow().invalid; t.reset=true; return; }
         ID3D12Resource* targets[]={textures[0].Get(),textures[1].Get(),textures[2].Get(),textures[3].Get()};
         const auto timely=[&]{return withinBudget(Clock::now()-f.start);};
         if (!timely() || !t.begin(f.serial)) { invalidate(); return; }
@@ -264,6 +273,7 @@ struct Session {
         message.n=t.sequence;
         message.tuning=tuning;
         message.reset=t.reset;
+        if (t.reset) ++directRow().resets;
         SetEvent(wake);
         if (!active) return;
         auto remaining=f.start+std::chrono::milliseconds(12)-Clock::now();
@@ -432,7 +442,10 @@ void reconcileDirect(const Request& request, bool sceneEligible) noexcept {
     const auto previous=live.effective();
     const bool changed=live.select(request) || rebuildProfile(previous.tuning,request.tuning,previous.nr);
     if (current && (changed || current->stop || current->failed || !sceneEligible)) {
-        if (!changed && !current->stop && current->failed) live.fail(current->neural);
+        if (!changed && !current->stop && current->failed) {
+            live.fail(current->neural);
+            ++directRow().fallbacks;
+        }
         retireDirect();
     }
 }
@@ -455,6 +468,10 @@ void processDirect(const DirectFrame& f) noexcept try {
     }
     const auto prior=current->delivered.load();
     current->process(f,request.tuning);
+    if (current->ready) {
+        directRow().helper=current->helperId;
+        directRow().started=current->helperStarted;
+    }
     if (current->delivered!=prior)
         state=current->neural ? "DLAA + DLSS 5 active" :
               live.selected.nr ? "DLAA only. DLSS 5 unavailable." : "DLAA active";

@@ -35,10 +35,27 @@ extern "C" __declspec(dllexport) const char RRXX_DIRECT_D3D12_V1[] = "1";
 // Renderer mutex serializes draws, present and abandonment.
 static uint64_t scene=1;
 static std::atomic_bool requested{};
+struct DirectLog {
+    uint64_t magic,pid,started,luid,width,height,hz,count;
+    DirectRow rows[16384];
+};
+static DirectLog* directLog;
+static DirectRow* row;
+DirectRow& directRow() noexcept {
+    static DirectRow sink{};
+    return row ? *row : sink;
+}
 bool directRequested() noexcept { return requested.load(std::memory_order_relaxed); }
 uint64_t sceneSerial() noexcept { return scene; }
 void abandonScene() noexcept { ++scene; skipDirect(); }
 bool beginDirect(DirectFrame& f, bool aligned) noexcept {
+    if (row) {
+        auto luid=f.device->GetAdapterLuid();
+        std::memcpy(&directLog->luid,&luid,sizeof(luid));
+        directLog->width=f.width;
+        directLog->height=f.height;
+        row->epoch=directEpoch();
+    }
     static uint64_t last{};
     Request req;
     PresentInfoV1 p;
@@ -73,26 +90,49 @@ struct Capture {
     struct { int64_t tick, output; } frames[16384];
 };
 static Capture* capture;
+template<class T> static T* mapCapture(const wchar_t* name) {
+    HANDLE file = CreateFileW(name,GENERIC_READ|GENERIC_WRITE,0,nullptr,
+                              CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return nullptr;
+    HANDLE map = CreateFileMappingW(file,nullptr,PAGE_READWRITE,0,sizeof(T),nullptr);
+    CloseHandle(file);
+    if (!map) return nullptr;
+    auto data = static_cast<T*>(MapViewOfFile(map,FILE_MAP_WRITE,0,0,0));
+    CloseHandle(map);
+    return data;
+}
 static Capture* openCapture() {
     wchar_t enabled[2]{};
     if (GetEnvironmentVariableW(L"RRXX_TIMING",enabled,2)!=1 || enabled[0]!=L'1') return nullptr;
-    HANDLE file = CreateFileW(L"rrxx-intervals.bin",GENERIC_READ|GENERIC_WRITE,0,nullptr,
-                              CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (file==INVALID_HANDLE_VALUE) return nullptr;
-    HANDLE map = CreateFileMappingW(file,nullptr,PAGE_READWRITE,0,sizeof(Capture),nullptr);
-    CloseHandle(file);
-    if (!map) return nullptr;
-    auto data = static_cast<Capture*>(MapViewOfFile(map,FILE_MAP_WRITE,0,0,0));
-    CloseHandle(map);
+    auto data=mapCapture<Capture>(L"rrxx-intervals.bin");
     if (data) {
         LARGE_INTEGER hz;
         QueryPerformanceFrequency(&hz);
         data->hz = hz.QuadPart;
         data->pid = GetCurrentProcessId();
+#ifdef RRXX_DIRECT_D3D12
+        static_assert(sizeof(DirectRow)==96);
+        directLog=mapCapture<DirectLog>(L"rrxx-direct.bin");
+        if (directLog) {
+            FILETIME start{},exit{},kernel{},user{};
+            GetProcessTimes(GetCurrentProcess(),&start,&exit,&kernel,&user);
+            directLog->magic=0x5252585844495231;
+            directLog->pid=data->pid;
+            directLog->hz=data->hz;
+            std::memcpy(&directLog->started,&start,sizeof(start));
+        }
+#endif
     }
     return data;
 }
 extern "C" __declspec(dllexport) void RRXXRecordOutput(uint64_t frame, bool nr) {
+#ifdef RRXX_DIRECT_D3D12
+    if (row && frame==directLog->count) {
+        row->provider=1;
+        row->motion=2;
+        ++row->delivered;
+    }
+#endif
     if (capture && frame && frame <= std::size(capture->frames))
         capture->frames[frame-1].output = nr ? 2 : 1;
 }
@@ -101,10 +141,22 @@ extern "C" __declspec(dllexport) void RRXXRecordOutput(uint64_t frame, bool nr) 
 extern "C" void RRXXRecordPresent(unsigned w, unsigned h, unsigned fw, unsigned fh, bool fsr) {
 #ifdef RRXX_GRAPHICS_TEST_MODES
     static const auto data = capture = openCapture();
+#ifdef RRXX_DIRECT_D3D12
+    row=nullptr;
+#endif
     if (data && data->count < std::size(data->frames)) {
         LARGE_INTEGER tick;
         QueryPerformanceCounter(&tick);
         data->frames[data->count++].tick = tick.QuadPart;
+#ifdef RRXX_DIRECT_D3D12
+        if (directLog) {
+            row=&directLog->rows[directLog->count++];
+            if (directLog->count>1) *row=row[-1];
+            row->tick=tick.QuadPart;
+            row->serial=scene;
+            row->helper=row->started=row->provider=row->motion=0;
+        }
+#endif
     }
 #endif
 #ifdef RRXX_DIRECT_D3D12

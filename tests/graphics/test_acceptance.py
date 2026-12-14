@@ -114,3 +114,120 @@ class Acceptance(unittest.TestCase):
         self.write('pid.txt','666')
         with self.assertRaises(ValueError):
             record(self.path,'fp16','s1')
+
+    def direct_fixture(self,pid=123,stock=False,control='s1'):
+        import struct
+        from record import record
+        from unittest.mock import patch
+        base=100000*pid
+        game_hash="A"*64
+        exe=r"C:\run\game\rumble_roses_xx.exe"
+        helper=rf"C:\run\rrxx-graphics\sessions\{pid}-234\nr\host64\dlss5-feed-host64.exe"
+        def process(n,path,sha):
+            return dict(pid=n,startedTicks=n*10,path=path,modules=[
+                dict(path=path,sha256=sha),dict(path=r"C:\Windows\System32\dxgi.dll",sha256='B'*64)])
+        game=process(pid,exe,game_hash)
+        game['direct']=True
+        child=None if stock else process(pid+1,helper,'C'*64)
+        if child:
+            child.update(parent=pid,opti='D'*64)
+            child['modules'].append(dict(path=helper.replace("dlss5-feed-host64.exe","winmm.dll"),sha256='D'*64))
+        for phase,tick in (('start',base),('end',base+3603000)):
+            self.write('modules-'+phase+'.json',json.dumps(dict(game=game,helper=child,tick=tick,
+                profile='DirectStock' if stock else 'Direct')))
+        for name in ('ReShade.log','status.json','OptiScaler.log','dlss5-feed-host.log','status-start.json'):
+            (self.path/name).unlink(missing_ok=True)
+        if not stock:
+            status=dict(state='DLSS5',pid=pid,helper=pid+1,epoch=1,device=0x2684,width=2560,
+                        height=1440,sha256=FP16,delivered=4000,requestedNr=1,timeouts=0)
+            self.write('status.json',json.dumps(status))
+            self.write('status-start.json',json.dumps(status|dict(delivered=400)))
+            self.write('OptiScaler.log',self.host.replace('123-234',f'{pid}-234')+helper)
+            self.write('dlss5-feed-host.log','PCI 10DE:2684\nfeature ready: 2560x1440 DLAA\nframe 1 evaluated')
+        self.write('pid.txt',str(pid))
+        self.write('build.txt',game_hash)
+        self.write('exit.ok','')
+        self.write('game.log','renderer on (plume D3D12) adapter: RTX (vendor 0x10DE, device 0x2684)\n'
+                   '[2026-12-13 00:00:00.000] present: bilinear 2560x1440 -> 2560x1440\nTitle terminated;')
+        self.write('qpc.txt',f'{base+1000}\n{base+3601000}')
+        timing=bytearray(24+16384*16)
+        raw=bytearray(64+16384*96)
+        struct.pack_into('<3Q',timing,0,3603,60000,pid)
+        struct.pack_into('<8Q',raw,0,0x5252585844495231,pid,pid*10,1234,2560,1440,60000,3603)
+        for i in range(3603):
+            tick=base+i*1000
+            struct.pack_into('<2Q',timing,24+16*i,tick,0 if stock else 2)
+            struct.pack_into('<12Q',raw,64+96*i,tick,i+1,1,0 if stock else pid+1,
+                             0 if stock else (pid+1)*10,0 if stock else 1,0 if stock else 2,
+                             0 if stock else 399+i,0,0,0,0)
+        (self.path/'timing.bin').write_bytes(timing)
+        (self.path/'direct.bin').write_bytes(raw)
+        with patch('builtins.print'):
+            record(self.path,'stock' if stock else 'fp16','' if stock else control)
+        self.meta=json.loads((self.path/'run.json').read_text())
+        return assess(self.path)
+
+    def test_direct_evidence(self):
+        self.assertFalse(self.result(backend='direct-d3d12',motion='estimated')['pass'])
+        r=self.direct_fixture()
+        self.assertTrue(r['pass'],r)
+        self.assertFalse(self.result(motion='unavailable')['pass'])
+        self.assertFalse(self.result(backend='addon')['pass'])
+        for name,key in [('modules-end.json','helper'),('status-start.json','helper')]:
+            orig=(self.path/name).read_text()
+            self.write(name,json.dumps(json.loads(orig)|{key:999}))
+            self.assertFalse(self.result()['pass'])
+            self.write(name,orig)
+        mods=json.loads((self.path/'modules-end.json').read_text())
+        mods['game']['modules'][1]['path']=r'C:\local\dxgi.dll'
+        self.write('modules-end.json',json.dumps(mods))
+        self.assertFalse(self.result()['pass'])
+
+    def test_direct_rehashed_rows(self):
+        import struct
+        self.direct_fixture()
+        for file,offset,value in [('direct.bin',64+30*96+16,71),('timing.bin',24+30*16+8,0),
+                                  ('direct.bin',64+30*96+56,1)]:
+            path=self.path/file
+            before=path.read_bytes()
+            raw=bytearray(before)
+            struct.pack_into('<Q',raw,offset,value)
+            path.write_bytes(raw)
+            self.meta['hashes'][file]=hashlib.sha256(raw).hexdigest()
+            self.assertFalse(self.result()['pass'])
+            path.write_bytes(before)
+            self.meta['hashes'][file]=hashlib.sha256(before).hexdigest()
+
+    def test_direct_unrelated_evidence(self):
+        self.direct_fixture()
+        for name,field,value in [('status-start.json','delivered',99999),
+                                 ('modules-end.json','tick',1),
+                                 ('direct.json','epoch',2)]:
+            before=(self.path/name).read_text()
+            self.write(name,json.dumps(json.loads(before)|{field:value}))
+            self.assertFalse(self.result()['pass'],name)
+            self.write(name,before)
+        self.write('game.log',(self.path/'game.log').read_text().replace('00:00:00','00:00:20'))
+        self.assertFalse(self.result()['pass'])
+
+    def test_lost_helper_keeps_measured_timing(self):
+        self.direct_fixture()
+        (self.path/'modules-end.json').unlink()
+        result=self.result()
+        self.assertFalse(result['pass'])
+        self.assertAlmostEqual(result['fps'],60)
+        self.assertEqual(result['deliveries'],3600)
+
+    def test_direct_stock(self):
+        s1=self.direct_fixture(141,True)
+        s2=self.direct_fixture(151,True)
+        mods=json.loads((self.path/'modules-start.json').read_text())
+        self.write('modules-start.json',json.dumps(mods|dict(helper=dict(pid=1))))
+        self.assertFalse(self.result()['pass'])
+        a=self.direct_fixture(123,False,s1['cold'])
+        b=self.direct_fixture(131,False,s2['cold'])
+        self.assertTrue(qualify([a,b,s1,s2])['pass'])
+        self.assertFalse(qualify([s1,s2])['pass'])
+        self.assertFalse(qualify([a,dict(b,control=s1['cold']),s1,s2])['pass'])
+        self.assertFalse(qualify([a,b,s1,dict(s2,backend='addon')])['pass'])
+        self.assertFalse(qualify([a,b,s1,dict(s2,trace=a['trace'])])['pass'])

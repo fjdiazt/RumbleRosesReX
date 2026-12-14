@@ -32,6 +32,12 @@ class Host {
     bool transfer(void*, DWORD, bool);
 public:
     std::filesystem::path session, directory;
+    DWORD pid() const { return process ? GetProcessId(process) : 0; }
+    uint64_t started() const {
+        FILETIME start{},exit{},kernel{},user{};
+        if (!process || !GetProcessTimes(process,&start,&exit,&kernel,&user)) return 0;
+        return (uint64_t(start.dwHighDateTime)<<32)|start.dwLowDateTime;
+    }
     void cancel() { SetEvent(cancelledEvent); }
     bool cancelled() const { return WaitForSingleObject(cancelledEvent,0)!=WAIT_TIMEOUT; }
     Host() = default;

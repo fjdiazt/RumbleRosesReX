@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import struct
 import sys
-from acceptance import assess, seconds
+from acceptance import assess, seconds, direct_summary
 
 
 def record(root: Path, mode: str, control=''):
@@ -33,7 +33,14 @@ def record(root: Path, mode: str, control=''):
         raise ValueError('missing present timestamp')
     names = ['game.log','timing.bin','intervals.csv','status.json','status-start.json','OptiScaler.log',
              'dlss5-feed-host.log','ReShade.log','review.json']
+    direct=any((root/n).exists() for n in ('direct.bin','modules-start.json','modules-end.json'))
+    if direct:
+        summary,_,_=direct_summary((root/'direct.bin').read_bytes(),raw,(root/'qpc.txt').read_text())
+        (root/'direct.json').write_text(json.dumps(summary,indent=2))
+        names+=['direct.bin','direct.json','modules-start.json','modules-end.json','qpc.txt','pid.txt','build.txt']
     meta = dict(build=(root/'build.txt').read_text().strip(), cold=f'{pid}-{frames[0][0]}',
+                backend='direct-d3d12' if direct else 'addon',
+                motion=({0:'none',1:'renderer',2:'estimated'}.get(summary['motion'],'unavailable') if direct else 'legacy'),
                 mode=mode, control=control, size=size, device=device, pid=pid,
                 start=(origin+(start-frames[0][0])/hz)%86400,
                 model=status.get('sha256',''), provider='stock' if mode=='stock' else 'DLSS',

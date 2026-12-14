@@ -13,6 +13,11 @@ bool startClient(const std::filesystem::path& root, Request request, bool native
 void updateRequest(Request request);
 #ifdef RRXX_DIRECT_D3D12
 void shutdownDirect() noexcept;
+struct DirectRow {
+    uint64_t tick,serial,epoch,helper,started,provider,motion;
+    uint64_t delivered,invalid,timeouts,resets,fallbacks;
+};
+DirectRow& directRow() noexcept;
 extern "C" void RRXXRecordPresent(unsigned, unsigned, unsigned, unsigned, bool);
 extern "C" __declspec(dllexport) bool RRXXGetPresentInfo(PresentInfoV1*);
 extern "C" __declspec(dllexport) void RRXXRecordOutput(uint64_t frame, bool nr);

@@ -4,6 +4,54 @@
 
 ## D3D12 test runs
 
+### 4090 Direct experiment, 13 December 2026
+
+Both modes delivered frames before F4 with Windows DXGI and the private Feeder helper. The schema 2 install ran FP16 on game PID 137112 and helper 74684. The module inventory found system DXGI in each, OptiScaler as the helper's local winmm.dll and no ReShade. At submission 1500 the helper reported 1169 delivered and one timeout. With the model absent, DLAA ran, stopped on a 720p resize and resumed with a new helper at 1440p. Strength 0 and 100 reached the same warmed helper. Changing Style restarted the helper and required a new 256-sample report.
+
+**No release approval.** These are 62-second native present intervals in scripted Singles on the same RTX 4090. Each row gives two cold processes with different paired stock controls. The settings were 2560×1440, 2×, bilinear, blur off and the default profile. The script continued with A, B, X, A, Y, B, A, X at 210 ms intervals to keep the match going. Some runs overlapped other game processes. These figures cannot isolate the cost of a single game or establish a speedup. Output counts use individual present markers. Stock controls had zero temporal output.
+
+| Backend and mode | FPS | p95 ms | Max ms | Temporal frames / measured frames |
+|---|---|---|---|---|
+| PR #17 stock for DLAA | 59.97 / 59.99 | 17.565 / 17.097 | 62.36 / 42.37 | 0 / 0 |
+| PR #17 DLAA | 60.00 / 60.00 | 17.083 / 17.187 | 24.55 / 19.56 | 3719 of 3720 / 3720 of 3720 |
+| PR #17 stock for FP16 | 59.97 / 60.00 | 18.003 / 17.555 | 56.78 / 27.05 | 0 / 0 |
+| PR #17 FP16 | 59.95 / 60.00 | 17.529 / 17.540 | 43.48 / 23.33 | 3714 of 3717 / 3719 of 3720 |
+| Direct stock for DLAA | 60.00 / 60.00 | 17.529 / 17.099 | 25.19 / 22.63 | 0 / 0 |
+| Direct DLAA | 59.76 / 60.00 | 17.554 / 17.587 | 250.44 / 28.04 | 1487 of 3705 / 3666 of 3720 |
+| Direct stock for FP16 | 60.00 / 59.77 | 17.560 / 17.599 | 22.73 / 231.17 | 0 / 0 |
+| Direct FP16, verified before start | 59.97 / 60.00 | 17.539 / 17.910 | 28.06 / 24.14 | 3517 of 3717 / 3557 of 3719 |
+
+Both repeated Direct FP16 runs started with 269 verified deliveries on a fresh helper. Neither reported a timeout or a helper fallback. They rejected 200 and 162 frames respectively and requested 26 and 15 history resets. Every missing marker in those intervals coincided with a guide rejection. The estimator deliberately retains stock when a pair is unreliable. Reducing that visible switching while preserving cut safety is the next problem to solve. All four candidate groups failed the qualification command.
+
+The first Direct DLAA attempt timed out at scene 6381. No completed return arrived within the stuck-slot limit. The renderer fell back at 6443 and the closing module check found no helper. The trace does not identify the cause of the stall. The second attempt kept the same helper with zero timeouts but rejected 54 guide frames. PR #17 DLAA's second run logged a new timeout even though its measured markers were complete. Both PR #17 FP16 runs logged new timeouts.
+
+The initial Direct FP16 attempts delivered 3534 and 3656 of 3720. Both averaged 60.00 FPS, with p95 of 17.548 and 17.473 ms and maxima of 28.85 and 21.49 ms. Both snapshots started at Pending before the next periodic status update. The timing file showed 185 and 64 rejected guide frames. Neither attempt qualifies. The first PR #17 FP16 script missed the match, so the retry allowed an extra seven seconds before LB. All failed captures remain in ignored local evidence.
+
+### Visual checks
+
+The private save showed Reiko Superstar in red and white on the Arena entrance route. We compared the group walk in the PR #17 captures at +30 seconds with Direct at +36 seconds from scene 21. The same poses occurred at different times. None of the 40 Direct FP16 input images matched any of the 41 DLAA inputs by SHA-256. PR #17 provided window images only. This comparison cannot establish a quality improvement.
+
+In the 2560×1440 pre-F4 pairs, DLAA softened fine strands around the eye at epoch 1, serials 4800–4803. FP16 softened the cheek outline and lost fine hair detail at 5700–5703. Depth came from the forward D24 scene before the guest HUD depth write. Motion was estimated from colour and depth. These bursts capture delivered images only. They omit rejected frames and cannot establish stability through cuts.
+
+In Singles, the moving boot and the rope behind it were distinct but softer in the DLAA return at 4800–4803. The FP16 return visibly changed the clock edges at 5100–5103. The in-game HUD remains part of the image. F4 text held position at +28, +30 and +32 seconds with DLAA active. During FP16 diagnostic capture, the helper retired after the 5400 burst and F4 reported stock while starting the fallback. Epoch 2 delivered DLAA at 6600. Do not count those frames as FP16. Neither match establishes temporal stability.
+
+### Direct test procedure
+
+Use the private Direct build in [BUILDING.md](../BUILDING.md). Keep the PR #17 control separate. Run each game muted on a private desktop with its own writable install and a copy of the same saves. Set render scale 2, native D3D12, bilinear 2560×1440, blur off, preset Auto and working scale 50%. Do not use `transport.flag` for evaluation.
+
+For comparisons only, set `RRXX_COMPARE=1` with timing disabled. In the game directory each `compare-EPOCH-SERIAL.bin` holds four consecutive 2560×1440 planes, 10,240 bytes per row. They contain the unprocessed BGRA8 scene, returned BGRA8 colour, R32_FLOAT forward depth and R16G16_FLOAT motion before F4. The scene includes guest HUD. Sampling takes up to five consecutive delivered frames every 300 scene serials from 3300 through 7805. Allow up to 4.8 GB per run. Disk writes stall the game. Match poses across runs and compare input hashes before claiming identical inputs.
+
+For timing use [Repeat](#repeat). Keep `rrxx-intervals.bin` and `rrxx-direct.bin` absent at launch. Under `RRXX_TIMING=1` the second file records the process start time, adapter LUID, size, frequency and one row per native present. Rows carry QPC tick, scene serial, session epoch, helper identity, provider, motion and cumulative deliveries, guide rejections, timeouts, resets and fallbacks. The files stop recording at 16,384 rows. Shorten the run if full.
+
+Collect `modules-start.json` before the first QPC bound and `modules-end.json` after the last. Run the matching command twice with the appropriate output path. Active runs need both status files and the same live helper throughout. Stock starts in Off without a helper. A snapshot describes only the instant observed.
+
+```powershell
+pwsh -File tests/graphics/modules.ps1 -Profile Direct -GameId $gameId -HelperId $helperId -Session $session -Output $snapshot
+pwsh -File tests/graphics/modules.ps1 -Profile DirectStock -GameId $gameId -Session $evidence -Output $snapshot
+```
+
+Save the two mapped files as `timing.bin` and `direct.bin`. Run `record.py` for each stock control first and use its cold ID for exactly one candidate. A Direct folder needs no ReShade log. Inspect `direct.json`, then run `acceptance.py` on each group of two candidates and their two controls. Missing proofs, mixed builds or epochs, serial gaps, unverified returns and reused traces fail the group.
+
 ### Estimated motion
 
 The pinned renderer binds one colour target and exposes no verified velocity plane. The Direct test uses pre-F4 luma and forward depth at full, half and quarter resolution. Search spans ±19 pixels per axis. Vectors map current pixels to previous pixels, right and down positive. No jitter. Reject frames below 50% reliable tiles, below 60% non-clear coverage or at least 15% high-cost tiles. Reset on gaps and failed pairs. This can reject real gameplay.
