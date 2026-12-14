@@ -96,8 +96,21 @@ bool validModel(const fs::path& path, Model model, const std::string& expected) 
     return model==Model::Fp16 ? expected==fp16Hash : model==Model::Signed && signedRuntime(path);
 }
 
-Inventory inspect(const fs::path& root) {
+Inventory inspect(const fs::path& root,Layout layout) try {
     Inventory result{};
+    const bool direct=layout==Layout::Direct;
+    auto link=[](const fs::path& path) {
+        auto attr=GetFileAttributesW(path.c_str());
+        return attr!=INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT);
+    };
+    if (link(root)) return {};
+    for (auto sub : {"host","client","models","models/fp16","models/fp16/nvngx_dlssnr.dll",
+                     "models/nvngx_dlssnr.dll","manifest.txt","game.sha256",".lock","sessions"})
+        if (link(root/sub)) return {};
+    if (direct && (fs::exists(root/"client") || fs::exists(root/"dxgi.dll") ||
+                   fs::exists(root/"ReShade64.dll"))) return {};
+    const std::set<fs::path> hostFiles={"host/dlss5-feed-host64.exe","host/OptiScaler.ini",
+                                        "host/winmm.dll","host/nvngx_dlss.dll"};
     std::ifstream manifest(root / "manifest.txt");
     std::set<fs::path> verified;
     std::string line;
@@ -107,22 +120,27 @@ Inventory inspect(const fs::path& root) {
         if (name.has_root_path() || name != name.lexically_normal() ||
             *name.begin() == ".." || !verified.insert(name).second) return {};
         auto path = root / name;
-        if (digest(path) != line.substr(0,64)) return {};
+        if ((direct && !hostFiles.contains(name)) || link(path) || digest(path) != line.substr(0,64)) return {};
     }
-    for (auto f : {"client/ReShade64.dll","client/rrxx_graphics.addon64","client/ReShade.ini",
-                   "client/ReShadePreset.ini","host/dlss5-feed-host64.exe","host/dxgi.dll",
-                   "host/OptiScaler.ini","host/winmm.dll","host/nvngx_dlss.dll"})
+    for (const auto& f : hostFiles) if (!verified.contains(f)) return {};
+    if (!direct) for (auto f : {"client/ReShade64.dll","client/rrxx_graphics.addon64","client/ReShade.ini",
+                                "client/ReShadePreset.ini","host/dxgi.dll"})
         if (!verified.contains(f)) return {};
-    for (auto sub : {"client","host"})
+    for (std::string_view sub : {"client","host"}) {
+        if (direct && sub=="client") continue;
         for (auto& e : fs::recursive_directory_iterator(root / sub)) {
             if (GetFileAttributesW(e.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) return {};
+            if (direct && !e.is_regular_file()) return {};
             if (e.is_regular_file() && !verified.contains(e.path().lexically_relative(root))) return {};
         }
+    }
     result.base = true;
     result.fp16 = digest(root/"models/fp16/nvngx_dlssnr.dll") == fp16Hash;
     auto signedPath = root/"models/nvngx_dlssnr.dll";
     result.signedModel = signedRuntime(signedPath);
     if (result.signedModel) result.signedDigest = digest(signedPath);
     return result;
+} catch (const fs::filesystem_error&) {
+    return {};
 }
 }

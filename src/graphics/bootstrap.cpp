@@ -145,7 +145,7 @@ bool startClient(const fs::path& root, Request request, bool native) noexcept tr
     if (lock == INVALID_HANDLE_VALUE) return false;
     std::string expected;
     std::ifstream(root/"game.sha256") >> expected;
-    if (expected.size()!=64 || expected!=digest(game/"rumble_roses_xx.exe") || !inspect(root).base) {
+    if (expected.size()!=64 || expected!=digest(game/"rumble_roses_xx.exe") || !inspect(root,clientLayout).base) {
         CloseHandle(lock);
         return false;
     }

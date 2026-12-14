@@ -147,14 +147,31 @@ try {
   $D="$payload/client"
   $Host64="$payload/host"
   $Dl="$work/downloads"
-  New-Item -ItemType Directory -Path $D,$Host64,"$payload/models/fp16" -Force | Out-Null
+  New-Item -ItemType Directory -Path $Host64,"$payload/models/fp16" -Force | Out-Null
   if ((Expand-Entries $Package 'manifest.json' "$work/manifest.json") -ne 1) {throw 'Missing or duplicate manifest'}
   $manifest=Get-Content -LiteralPath "$work/manifest.json" -Raw | ConvertFrom-Json
-  if ($manifest.schema -ne 1 -or $manifest.protocol -ne '5252000C' -or
-      $manifest.game -ne (Sha256 "$parent/game/rumble_roses_xx.exe")) {throw 'Incompatible game build'}
+  $game="$parent/game/rumble_roses_xx.exe"
+  $direct=$manifest.schema -eq 2
+  if ($manifest.schema -notin 1,2 -or $manifest.protocol -ne '5252000C' -or
+      $manifest.game -ne (Sha256 $game)) {throw 'Incompatible game build'}
+  $markers=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($game))
+  if ($direct -ne $markers.Contains('RRXX_DIRECT_D3D12_V1')) {throw 'Incorrect graphics backend'}
+  $components=@('rrxx_graphics.addon64','ReShade.template.ini','ReShadePreset.ini','dlss5-feed-host64.exe')
+  if ($direct) {
+    if ($manifest.backend -cne 'direct-d3d12' -or !$markers.Contains('RRXX_GRAPHICS_TEST_ONLY')) {throw 'Direct requires test mode'}
+    $components=@('dlss5-feed-host64.exe','Feeder-MIT.txt','NVIDIA-SDK.txt')
+    $expected=$components+'OptiScaler-RRXX.dll'
+    $zip=[IO.Compression.ZipFile]::OpenRead($Package)
+    try {
+      if ((Compare-Object $expected @($manifest.files.PSObject.Properties.Name) -CaseSensitive) -or
+          (Compare-Object ($expected+'manifest.json') @($zip.Entries.FullName) -CaseSensitive)) {throw 'Invalid Direct components'}
+    } finally {$zip.Dispose()}
+    $Files=$Files | Where-Object Name -in 'OptiScaler-NR-v0.8.92.zip','nvngx_dlss.dll'
+  }
+  $markers=$null
   [IO.File]::WriteAllText("$payload/game.sha256",$manifest.game.ToUpperInvariant())
-  foreach ($file in 'rrxx_graphics.addon64','ReShade.template.ini','ReShadePreset.ini','dlss5-feed-host64.exe') {
-    $target=if ($file.EndsWith('.exe')) {$Host64} else {$D}
+  foreach ($file in $components) {
+    $target=if ($file.EndsWith('.exe')) {$Host64} elseif ($direct) {"$payload/licenses"} else {$D}
     if ((Expand-Entries $Package $file "$target/$file") -ne 1) {throw "Missing or duplicate $file"}
     if ($manifest.files.$file -ne (Sha256 "$target/$file")) {throw "Component mismatch $file"}
   }
@@ -180,7 +197,8 @@ New-Item -ItemType Directory -Force $Dl | Out-Null
 $P = @{}; foreach ($f in $Files) { $P[$f.Name] = Get-Verified $f }
 
 # ---- 4. Fill the dlss5 folder ---------------------------------------------------------------------------------------
-Say "`nStep 3/3: installing into $D" White
+Say "`nStep 3/3: installing into $payload" White
+if (!$direct) {
 $tmp = Join-Path $Dl 'reshade-files.zip'
 Get-AppendedZip $P['ReShade_Setup_6.8.0_Addon.exe'] $tmp
 foreach ($n in 'ReShade64.dll', 'ReShade64.json') { if ((Expand-Entries $tmp $n (Join-Path $D $n)) -ne 1) { throw "ReShade setup: $n missing" } }
@@ -190,19 +208,22 @@ Copy-Item (Join-Path $D 'ReShade64.dll') (Join-Path $Host64 'dxgi.dll') -Force
 
 $feed = $P['DLSS5-Feeder-1.19.0.zip']
 $sh = Join-Path $D 'shaders\Shaders'; $tx = Join-Path $D 'shaders\Textures'
+}
 
 $opti = $P['OptiScaler-NR-v0.8.92.zip']
 $runtime = Join-Path $Host64 'winmm.dll'
-if ($manifest.files.'OptiScaler-RRXX.dll') {
+if ($direct -or $manifest.files.'OptiScaler-RRXX.dll') {
   # Only the private tuning build contains a locally compiled OptiScaler.
   if ((Expand-Entries $Package 'OptiScaler-RRXX.dll' $runtime) -ne 1 -or
       (Sha256 $runtime) -ne $manifest.files.'OptiScaler-RRXX.dll') {throw 'Tuning runtime mismatch'}
 } elseif ((Expand-Entries $opti 'OptiScaler.dll' $runtime) -ne 1) { throw 'OptiScaler zip: OptiScaler.dll missing' }
 if ((Expand-Entries $opti 'OptiScaler.ini' (Join-Path $Host64 'OptiScaler.ini')) -ne 1) { throw 'OptiScaler zip: OptiScaler.ini missing' }
-$od = Join-Path $Host64 'OptiScaler'
-if ((Expand-Entries $opti '' $od -Tree -TreeRoot 'OptiScaler/') -lt 1) { throw 'OptiScaler folder missing' }
-New-Item -ItemType Directory -Force (Join-Path $D 'licenses') | Out-Null
-Expand-Entries $opti 'LICENSE' (Join-Path $D 'licenses\OptiScaler-GPL-3.0.txt') | Out-Null
+if (!$direct) {
+  $od = Join-Path $Host64 'OptiScaler'
+  if ((Expand-Entries $opti '' $od -Tree -TreeRoot 'OptiScaler/') -lt 1) { throw 'OptiScaler folder missing' }
+}
+$notices=if ($direct) {"$payload/licenses"} else {"$D/licenses"}
+if ((Expand-Entries $opti 'LICENSE' "$notices/OptiScaler-GPL-3.0.txt") -ne 1) {throw 'Missing OptiScaler license'}
 # Tested OptiScaler settings (DLSS-UP-6): DLSS 5 model at half working size, one pass, standard style.
 $ini = [Collections.Generic.List[string]](Get-Content (Join-Path $Host64 'OptiScaler.ini'))
 foreach ($k in @(@('Upscalers','Dx12Upscaler','dlss'), @('Menu','Scale','1.0'), @('FrameGen','Enabled','false'), @('FrameGen','FGInput','nofg'), @('Log','LogToFile','true'), @('Log','LogLevel','2'),
@@ -211,6 +232,9 @@ foreach ($k in @(@('Upscalers','Dx12Upscaler','dlss'), @('Menu','Scale','1.0'), 
 Set-Content -Encoding ascii (Join-Path $Host64 'OptiScaler.ini') $ini
 
 Copy-Item $P['nvngx_dlss.dll'] (Join-Path $Host64 'nvngx_dlss.dll') -Force
+$roots=@($Host64)
+if (!$direct) {
+  $roots+=$D
 New-Item -ItemType Directory -Force $sh,$tx | Out-Null
 foreach ($n in 'ReShade.fxh', 'ReShadeUI.fxh', 'DrawText.fxh') { Copy-Item $P[$n] (Join-Path $sh $n) -Force }
 foreach ($k in $LumeniteFiles.Keys) {
@@ -220,7 +244,8 @@ foreach ($k in $LumeniteFiles.Keys) {
 }
   if ((Expand-Entries $feed 'reshade-shaders/Shaders/DLSS5_Feed.fx' "$sh/DLSS5_Feed.fx") -ne 1) {throw 'Missing feed shader'}
   [IO.File]::Move("$D/ReShade.template.ini","$D/ReShade.ini")
-  $rows=foreach ($file in Get-ChildItem "$payload/client","$payload/host" -File -Recurse) {
+}
+  $rows=foreach ($file in Get-ChildItem -LiteralPath $roots -File -Recurse) {
     (Sha256 $file.FullName).ToUpperInvariant()+' '+$file.FullName.Substring($payload.Length+1).Replace('\','/')
   }
   [IO.File]::WriteAllLines("$payload/manifest.txt",[string[]]$rows)

@@ -80,15 +80,7 @@ bool Host::start(Choice choice, LUID adapter, DWORD pid, const std::string& sign
     auto dir = directory = reserveHost(session/(choice.model == Model::None ? "aa" : "nr"));
     if (dir.empty()) return false;
     auto source = root/"host";
-#ifdef RRXX_DIRECT_D3D12
-    constexpr bool systemDxgi = true;
-#else
-    bool systemDxgi = false;
-#ifdef RRXX_GRAPHICS_TEST_MODES
-    wchar_t value[2]{};
-    systemDxgi = GetEnvironmentVariableW(L"RRXX_TEST_SYSTEM_DXGI", value, 2) == 1 && value[0] == L'1';
-#endif
-#endif
+    constexpr bool systemDxgi = clientLayout==Layout::Direct;
     if (!fs::create_directory(dir)) return false;
     for (const auto& file : fs::recursive_directory_iterator(source)) {
         if (cancelled() || (GetFileAttributesW(file.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))

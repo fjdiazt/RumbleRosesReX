@@ -6,6 +6,12 @@ rendering. Both operate at equal input and output size. Use native D3D12,
 render scale 2 at 2560x1440 and Auto or Bilinear. Higher internal scales
 downsample. Existing spatial FSR and sharpening remain separate.
 
+The private Direct D3D12 build uses a separate schema 2 test ZIP. Its game
+and helper run without ReShade. Use the matching test launcher and ZIP in
+a separate game folder. To return to the PR #17 add-on, use its matching
+game, launcher and schema 1 package. Run repair after changing builds.
+Never mix their files or install a local DXGI proxy.
+
 Close the game before setup. Use the DLSS tab with the matching pinned
 package. An empty package pin disables installation. Repair verifies and
 preserves imported runtimes. Launcher settings apply at launch. Use F4

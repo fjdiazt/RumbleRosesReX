@@ -150,7 +150,7 @@ struct Session {
         if (!wake || !done || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
             FAILED(factory->EnumAdapterByLuid(luid,IID_PPV_ARGS(&gpu))) || FAILED(gpu->GetDesc1(&desc))) return;
         adapter = {desc.VendorId, desc.DeviceId, true};
-        auto inventory = inspect(root);
+        auto inventory = inspect(root,clientLayout);
         choice = resolve(request,adapter,inventory);
         if (choice.mode == Mode::Off || !qualified(adapter,choice,w,h)) { status("Unavailable"); return; }
         neural = choice.model != Model::None;

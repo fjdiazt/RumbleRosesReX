@@ -86,3 +86,15 @@ dotnet publish launcher/RRXXLauncher.csproj -c Release -o launcher/publish "-p:G
 `CMakeLists.txt`, `rumble_roses_xx_manifest.toml`, `src/rumble_roses_xx_app.h`, `src/rumble_roses_xx_flags.cpp`,
 `src/title_hooks.cpp`, `generated/rexglue.cmake`. New: `cmake/native_renderer.cmake`, `src/rrxx_native.cpp`, `launcher/`, `sdk-patch/`, `build/`, `licenses/`, `CREDITS.md`, `BUILDING.md`.
 The old `patches/rexglue-sdk/0001-...patch` is replaced by `sdk-patch/`.
+
+## Private Direct D3D12 experiment
+
+Follow section 4 and the private tuning build in [graphics support](docs/graphics-support.md) first. Use the pinned patched SDK, renderer, Feeder and OptiScaler. Keep the add-on builds in `game-ON` and `game-OFF`. Configure Direct separately in the same developer shell.
+
+```powershell
+cmake -S . -B "$lab/game-direct" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "-DCMAKE_PREFIX_PATH=$lab/sdk-install" "-DRRXX_NATIVE_ROOT=$lab/native" "-DRRXX_FEEDER_ROOT=$feed" -DRRXX_NATIVE_RENDERER=ON -DRRXX_NATIVE_HOOKS=ON -DRRXX_GRAPHICS=ON -DRRXX_GRAPHICS_TEST_MODES=ON -DRRXX_DIRECT_D3D12=ON
+cmake --build "$lab/game-direct" --target rumble_roses_xx
+pwsh -File tests/graphics/setup.ps1 -StageTest -Direct
+```
+
+Use the printed private directory and its matching launcher, game and `TEST-ONLY.zip`. Close the game before installation or repair. Direct downloads only the pinned OptiScaler archive and DLSS DLL. The package supplies the patched helper and tuning runtime. No model is bundled. Keep licenses beside the host directory. Use a separate writable install with copied saves and no local proxy. To roll back, use the complete PR #17 install and its own launcher and package. A mismatched backend or game digest fails setup. Never publish a test ZIP.

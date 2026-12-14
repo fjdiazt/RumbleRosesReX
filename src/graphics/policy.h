@@ -12,7 +12,13 @@ struct Adapter { uint32_t vendor, device; bool capable; };
 struct Inventory { bool base{}, fp16{}, signedModel{}; std::string signedDigest; };
 struct Choice { Mode mode; Model model; const char* reason; };
 Choice resolve(Request, Adapter, Inventory);
-Inventory inspect(const std::filesystem::path& root);
+enum class Layout { Addon, Direct };
+#ifdef RRXX_DIRECT_D3D12
+inline constexpr auto clientLayout=Layout::Direct;
+#else
+inline constexpr auto clientLayout=Layout::Addon;
+#endif
+Inventory inspect(const std::filesystem::path& root,Layout layout=Layout::Addon);
 bool neuralProduct(const std::filesystem::path& path);
 bool validModel(const std::filesystem::path&, Model, const std::string& expected);
 std::string digest(const std::filesystem::path& path);
