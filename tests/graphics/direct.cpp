@@ -91,6 +91,17 @@ static int fixture(std::filesystem::path root, bool fsr) {
 }
 
 int main(int argc, char** argv) {
+    if (argc==2 && std::string_view(argv[1])=="timing") {
+        assert(sceneSerial()==1);
+        RRXXRecordPresent(2560,1440,2560,1440,false);
+        abandonScene();
+        assert(sceneSerial()==3);
+        RRXXRecordPresent(2560,1440,2560,1440,false);
+        PresentInfoV1 p{};
+        assert(RRXXGetPresentInfo(&p) && p.frame==2);
+        RRXXRecordOutput(p.frame,true);
+        return 0;
+    }
     if (argc==3) return fixture(argv[1],std::string_view(argv[2])=="fsr");
     bool restored=false;
     assert(!splitScene([]{return false;},[&]{restored=true;}));

@@ -32,6 +32,12 @@ void beforeOverlay(uint32_t width, uint32_t height, bool (*submitScene)()) {
 }
 #else
 extern "C" __declspec(dllexport) const char RRXX_DIRECT_D3D12_V1[] = "1";
+// Renderer mutex serializes draws, present and abandonment.
+static uint64_t scene=1;
+static std::atomic_bool requested{};
+bool directRequested() noexcept { return requested.load(std::memory_order_relaxed); }
+uint64_t sceneSerial() noexcept { return scene; }
+void abandonScene() noexcept { ++scene; skipDirect(); }
 bool beginDirect(DirectFrame& f, bool aligned) noexcept {
     static uint64_t last{};
     Request req;
@@ -44,7 +50,9 @@ bool beginDirect(DirectFrame& f, bool aligned) noexcept {
     const bool fits = aligned && shouldSplit(p,f.width,f.height,last,loadedClient);
     reconcileDirect(req,fits);
     if (!fits || req.mode == Mode::Off || !req.tuning.valid()) return false;
-    f.serial = f.present = last = p.frame;
+    f.present = last = p.frame;
+    f.serial = scene-1;
+    f.epoch = directEpoch();
     f.start = Clock::now();
     return true;
 }
@@ -53,6 +61,9 @@ bool beginDirect(DirectFrame& f, bool aligned) noexcept {
 void updateRequest(Request request) {
     std::lock_guard guard(mutex);
     settings = request;
+#ifdef RRXX_DIRECT_D3D12
+    requested = request.mode!=Mode::Off;
+#endif
 }
 
 #ifdef RRXX_GRAPHICS_TEST_MODES
@@ -96,7 +107,11 @@ extern "C" void RRXXRecordPresent(unsigned w, unsigned h, unsigned fw, unsigned 
         data->frames[data->count++].tick = tick.QuadPart;
     }
 #endif
+#ifdef RRXX_DIRECT_D3D12
+    ++scene;
+#else
     if (!loadedClient) return;
+#endif
     std::lock_guard guard(mutex);
     info = {info.frame + 1, w,h,fw,fh,fsr};
 }

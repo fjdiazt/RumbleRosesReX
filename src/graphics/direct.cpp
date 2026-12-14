@@ -1,9 +1,11 @@
 #include "direct.h"
 #include "frame.h"
+#include <fstream>
 
 namespace rrxx::graphics {
-static void transition(ID3D12GraphicsCommandList* list, ID3D12Resource* r,
+void transition(ID3D12GraphicsCommandList* list, ID3D12Resource* r,
                        D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
+    if (from==to) return;
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition = {r,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,from,to};
@@ -16,6 +18,79 @@ bool DirectCopies::wait() {
     return fence->GetCompletedValue() == value;
 }
 DirectCopies::~DirectCopies() { wait(); }
+
+float DirectCopies::depthSample(const DirectFrame& f) {
+    if (!open(f) || !guides.recordDepth(list.Get(),f)) return -1;
+    D3D12_RESOURCE_DESC buffer{};
+    buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width=256;
+    buffer.Height=buffer.DepthOrArraySize=buffer.MipLevels=buffer.SampleDesc.Count=1;
+    buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+    Ptr<ID3D12Resource> sample;
+    if (FAILED(f.device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,
+        D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&sample)))) return -1;
+    D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+    src.pResource=guides.depth();
+    src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dst.pResource=sample.Get();
+    dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint={0,{DXGI_FORMAT_R32_FLOAT,1,1,1,256}};
+    D3D12_BOX box{0,0,0,1,1,1};
+    list->CopyTextureRegion(&dst,0,0,0,&src,&box);
+    if (!execute() || !wait()) return -1;
+    void* ptr{};
+    if (FAILED(sample->Map(0,nullptr,&ptr))) return -1;
+    float z=*static_cast<float*>(ptr);
+    D3D12_RANGE empty{};
+    sample->Unmap(0,&empty);
+    return z;
+}
+
+void captureDepth(const DirectFrame& f) {
+    static const bool trace=GetEnvironmentVariableW(L"RRXX_DEPTH_TRACE",nullptr,0)!=0;
+    if (!trace || f.serial%60 || !f.depth.texture || f.depth.stamp.samples!=1) return;
+    DirectCopies once;
+    once.diagnose(f);
+}
+
+void DirectCopies::diagnose(const DirectFrame& f) {
+    if (!open(f)) return;
+    auto depth=f.depth.texture;
+    auto desc=depth->GetDesc();
+    f.device->GetCopyableFootprints(&desc,0,1,0,&footprint,nullptr,nullptr,&bytes);
+    const auto base=(bytes+511)&~UINT64(511);
+    auto color=f.color->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT rgb{};
+    UINT64 count{};
+    f.device->GetCopyableFootprints(&color,0,1,0,&rgb,nullptr,nullptr,&count);
+    D3D12_RESOURCE_DESC buffer{};
+    buffer.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width=base+count;
+    buffer.Height=buffer.DepthOrArraySize=buffer.MipLevels=buffer.SampleDesc.Count=1;
+    buffer.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+    if (FAILED(f.device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,
+        D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&readback)))) return;
+    if (f.depth.state!=D3D12_RESOURCE_STATE_COPY_SOURCE)
+        transition(list.Get(),depth,f.depth.state,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    capture(depth,0);
+    if (f.depth.state!=D3D12_RESOURCE_STATE_COPY_SOURCE)
+        transition(list.Get(),depth,D3D12_RESOURCE_STATE_COPY_SOURCE,f.depth.state);
+    std::ofstream("depth-layout.txt",std::ios::app) << f.serial << ' ' << f.depth.state << ' '
+        << int(footprint.Footprint.Format) << ' ' << footprint.Footprint.RowPitch << ' ' << base << '\n';
+    footprint=rgb;
+    transition(list.Get(),f.color,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    capture(f.color,base);
+    transition(list.Get(),f.color,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+    if (!execute() || !wait()) return;
+    void* ptr{};
+    if (FAILED(readback->Map(0,nullptr,&ptr))) return;
+    std::ofstream("pair-"+std::to_string(f.serial)+".bin",std::ios::binary)
+        .write(static_cast<char*>(ptr),buffer.Width);
+    D3D12_RANGE empty{};
+    readback->Unmap(0,&empty);
+}
 
 bool DirectCopies::open(const DirectFrame& f) {
     if (queue) {

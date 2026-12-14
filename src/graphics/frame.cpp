@@ -316,6 +316,7 @@ extern "C" __declspec(dllexport) const char* RRXXTemporalStatus() {
 #ifdef RRXX_DIRECT_D3D12
 static fs::path directSession;
 static uint64_t epoch{1};
+uint64_t directEpoch() noexcept { return epoch; }
 
 void configureDirect(fs::path session, bool) { directSession=std::move(session); }
 
@@ -347,6 +348,7 @@ void skipDirect() noexcept {
     if (current) current->timeline.reset=true;
 }
 void processDirect(const DirectFrame& f) noexcept try {
+    captureDepth(f);
     const auto request=live.effective();
     if (request.mode==Mode::Off || directSession.empty()) return;
     if (current && (current->stop || current->dev.Get()!=f.device)) { retireDirect(); return; }

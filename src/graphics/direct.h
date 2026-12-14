@@ -1,5 +1,6 @@
 #pragma once
 #include "bootstrap.h"
+#include "guides.h"
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <chrono>
@@ -14,7 +15,13 @@ struct DirectFrame {
     uint32_t width, height;
     uint64_t present{}, serial{}, epoch{};
     Clock::time_point start{};
+    DepthCandidate depth{};
 };
+uint64_t sceneSerial() noexcept;
+uint64_t directEpoch() noexcept;
+bool directRequested() noexcept;
+void abandonScene() noexcept;
+void captureDepth(const DirectFrame&);
 
 inline bool shouldSplit(PresentInfoV1 p, uint32_t w, uint32_t h, uint64_t last, bool enabled) {
     return enabled && w == 2560 && h == 1440 && eligible(p,w,h,last);
@@ -45,6 +52,7 @@ class DirectCopies {
     Ptr<ID3D12Fence> fence;
     Ptr<ID3D12Resource> readback;
     Ptr<ID3D12CommandQueue> queue;
+    Guides guides;
     UINT64 value{}, bytes{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     bool open(const DirectFrame&);
@@ -52,6 +60,8 @@ class DirectCopies {
     bool wait();
     void capture(ID3D12Resource* source, UINT64 offset);
 public:
+    float depthSample(const DirectFrame&);
+    void diagnose(const DirectFrame&);
     ~DirectCopies();
     bool submitInputs(const DirectFrame&, ID3D12Resource* const* targets);
     bool copyOutput(const DirectFrame&, ID3D12Resource* output);

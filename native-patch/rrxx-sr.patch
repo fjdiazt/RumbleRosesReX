@@ -1,5 +1,74 @@
+diff --git a/src/reblue/gpu/draw_framebuffer.cpp b/src/reblue/gpu/draw_framebuffer.cpp
+index 220ef51..af5a1e1 100644
+--- a/src/reblue/gpu/draw_framebuffer.cpp
++++ b/src/reblue/gpu/draw_framebuffer.cpp
+@@ -10,4 +10,7 @@
+  */
+ #include "gpu/frame.h"
++#ifdef RRXX_DIRECT_D3D12
++#include "graphics/scene.h"
++#endif
+
+ #include <atomic>
+@@ -274,4 +277,7 @@ bool Video::BindDrawFramebufferLocked(bool color_clear_follows) {
+   s.bound_fb_rt = rt;
+   s.bound_fb_ds = ds;
++#ifdef RRXX_DIRECT_D3D12
++  sceneTrace.event("bind", rt, ds);
++#endif
+   if (rt)
+     s.last_drawn_rt = rt;
+diff --git a/src/reblue/gpu/graveyard.cpp b/src/reblue/gpu/graveyard.cpp
+index fc175ac..2363910 100644
+--- a/src/reblue/gpu/graveyard.cpp
++++ b/src/reblue/gpu/graveyard.cpp
+@@ -24,4 +24,7 @@
+ #include "core/logging.h"
+ #include "gpu/frame.h"
++#ifdef RRXX_DIRECT_D3D12
++#include "graphics/scene.h"
++#endif
+ #include "gpu/host_resource_heap.h"
+
+@@ -31,4 +34,7 @@ namespace {
+
+ void DetachMirrorsLocked(VideoState &s, GuestTexture *dead) {
++#ifdef RRXX_DIRECT_D3D12
++  sceneTrace.detach(dead);
++#endif
+   if (s.render_target == dead)
+     s.render_target = nullptr;
+diff --git a/src/reblue/gpu/hooks/draw.cpp b/src/reblue/gpu/hooks/draw.cpp
+index 27f2464..9b32d04 100644
+--- a/src/reblue/gpu/hooks/draw.cpp
++++ b/src/reblue/gpu/hooks/draw.cpp
+@@ -42,4 +42,7 @@
+ #include "gpu/d3d.h"
+ #include "gpu/frame.h"
++#ifdef RRXX_DIRECT_D3D12
++#include "graphics/scene.h"
++#endif
+ #if defined(SVR_NATIVE_RENDERER)
+ #include "ufc_cb_mirror.h"
+@@ -381,4 +384,7 @@ void DispatchDraw(u32 device_guest, u32 primitive_type, const char *name,
+     return;
+
++#ifdef RRXX_DIRECT_D3D12
++  bd::gpu::sceneTrace.beforeDraw(s);
++#endif
+   bd::gpu::SvrZone zone_call(bd::gpu::SvrZoneId::kDrawCall);
+   if (args.is_up)
+@@ -419,4 +425,8 @@ void DispatchDraw(u32 device_guest, u32 primitive_type, const char *name,
+   }
+ #if defined(SVR_NATIVE_RENDERER)
++#ifdef RRXX_DIRECT_D3D12
++  if (primitive_type != 13 || (args.vertexOrIndexCount >= 4 && bd::gpu::Video::QuadlistExpansionIBView()))
++    bd::gpu::sceneTrace.draw(s);
++#endif
+   drawn = true;
+ #endif
 diff --git a/src/reblue/gpu/present.cpp b/src/reblue/gpu/present.cpp
-index 988fa6d..321cfa8 100644
+index 988fa6d..b503b0e 100644
 --- a/src/reblue/gpu/present.cpp
 +++ b/src/reblue/gpu/present.cpp
 @@ -12,7 +12,14 @@
@@ -13,7 +82,7 @@ index 988fa6d..321cfa8 100644
  #include "gpu/frame.h"
 +#ifdef RRXX_DIRECT_D3D12
 +#include <plume_d3d12.h>
-+#include "graphics/direct.h"
++#include "graphics/scene.h"
 +#endif
 
  #include <algorithm>
@@ -21,7 +90,7 @@ index 988fa6d..321cfa8 100644
 
  void AbandonFrame(VideoState &s, std::unique_lock<VideoMutex> &lock) {
 +#ifdef RRXX_DIRECT_D3D12
-+  rrxx::graphics::skipDirect();
++  rrxx::graphics::abandonScene();
 +#endif
    s.frame_present_committed = true;
    if (!s.command_list_open)
@@ -33,15 +102,18 @@ index 988fa6d..321cfa8 100644
 +#endif
    SubmitOpenListLocked(s);
    for (u32 i = 0; i < kNumFrames; ++i) {
-@@ -369,4 +382,7 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
+@@ -369,4 +382,10 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
                     EnsureFsrSurfaceLocked(s, s.fsr_input, rt->width, rt->height, "fsr-input") &&
                     EnsureFsrSurfaceLocked(s, s.fsr_target, fit_w, fit_h, "fsr-target");
 +#ifdef RRXX_GRAPHICS
++#ifdef RRXX_DIRECT_D3D12
++  auto sceneDepth = sceneTrace.present(s, rt);
++#endif
 +  RRXXRecordPresent(rt->width, rt->height, fit_w, fit_h, fsr);
 +#endif
    if (fsr) {
      RecordFsrPassLocked(s, s.fsr_input, s.gamma_correction_pipeline.get(), gamma_src_desc, 0,
-@@ -422,4 +438,26 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
+@@ -422,4 +441,27 @@ void RecordPresentPass(VideoState &s, GuestTexture *rt,
    s.command_list->drawInstanced(3, 1, 0, 0);
 
 +#ifdef RRXX_DIRECT_D3D12
@@ -49,6 +121,7 @@ index 988fa6d..321cfa8 100644
 +  auto *queue = static_cast<plume::D3D12CommandQueue *>(s.queue.get())->d3d;
 +  auto *color = static_cast<plume::D3D12Texture *>(back)->d3d;
 +  rrxx::graphics::DirectFrame scene{device, queue, color, swap_w, swap_h};
++  scene.depth = sceneDepth;
 +  const auto desc = color->GetDesc();
 +  if (rrxx::graphics::beginDirect(scene, !off_x && !off_y &&
 +        desc.Width == swap_w && desc.Height == swap_h && desc.SampleDesc.Count == 1 &&
@@ -68,7 +141,16 @@ index 988fa6d..321cfa8 100644
 +#endif
    s.command_list->setViewports(plume::RenderViewport(
        0.0f, 0.0f, static_cast<float>(swap_w), static_cast<float>(swap_h)));
-@@ -636,4 +674,7 @@ void Video::PresentOverlayFrame() {
+@@ -483,4 +525,8 @@ void Video::Clear(u32 flags, u32 color_argb, float depth, u32 stencil,
+   if (clear_depth || clear_stencil) {
+     const u32 n = use_rects ? clamp_to(ds) : 0;
++#ifdef RRXX_DIRECT_D3D12
++    if (clear_depth && (!use_rects || n))
++      sceneTrace.clear(rt, ds, depth, !use_rects);
++#endif
+     if (!use_rects)
+       s.command_list->clearDepthStencil(clear_depth, clear_stencil, depth, stencil);
+@@ -636,4 +682,7 @@ void Video::PresentOverlayFrame() {
    if (!s.swap_chain || s.ready)
      return;
 +#ifdef RRXX_DIRECT_D3D12
@@ -76,7 +158,7 @@ index 988fa6d..321cfa8 100644
 +#endif
 
    const bool resize_requested =
-@@ -646,4 +687,7 @@ void Video::PresentOverlayFrame() {
+@@ -646,4 +695,7 @@ void Video::PresentOverlayFrame() {
        }
      }
 +#ifdef RRXX_DIRECT_D3D12
@@ -84,3 +166,23 @@ index 988fa6d..321cfa8 100644
 +#endif
      s.framebuffers.clear();
      if (!s.swap_chain->resize() || !BuildFramebuffers(s) ||
+diff --git a/src/reblue/gpu/resolve.cpp b/src/reblue/gpu/resolve.cpp
+index 1d755d6..d60b8db 100644
+--- a/src/reblue/gpu/resolve.cpp
++++ b/src/reblue/gpu/resolve.cpp
+@@ -11,4 +11,7 @@
+ #include "gpu/constant_buffers.h"
+ #include "gpu/frame.h"
++#ifdef RRXX_DIRECT_D3D12
++#include "graphics/scene.h"
++#endif
+
+ #include <atomic>
+@@ -638,4 +641,7 @@ void Video::ResolveRtToTexture(GuestTexture *dst) {
+     return;
+
++#ifdef RRXX_DIRECT_D3D12
++  sceneTrace.event("resolve", src, dst);
++#endif
+   if (CanAliasResolveLocked(src, dst)) {
+     s.last_resolved_dst = dst;

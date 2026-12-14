@@ -15,6 +15,16 @@ RTX 4090, 2560×1440 bilinear, render scale 2, blur off. The PR #17 control deli
 
 Both helper snapshots showed System32 DXGI and the matching session OptiScaler DLL. Both recorded the same adapter LUID, DLSS creation and tuning. FP16 also recorded the pinned model digest, feature 18 success and a 256-sample timing window. Both games still used ReShade for the scene guides. This establishes helper operation only.
 
+### Direct D3D12 diagnostics
+
+In the test build the gamma-corrected scene goes through the helper before the F4 draw. The diagnostic returns only to a readback buffer. Four 120-frame runs covered threaded recording on and off with F4 open and closed. All 480 full-width BGRA images matched their inputs with zero D3D12 validation errors reported. The two-colour fixture caught the original half-width copy and verified helper retirement on Off and FSR.
+
+The 4090 trace showed a single-sample R24G8_TYPELESS surface with a D24_UNORM_S8_UINT view, full 2560×1440 viewport, clear depth 1 and LESS_EQUAL writes. Read plane 0 as R24_UNORM_X8_TYPELESS. Keep the original forward direction. Reject missing writes, changed surfaces, incomplete clears and mismatched colour targets. A remembered binding alone cannot prove a valid frame.
+
+The entrance trace used disabled mid-frame splits after missed captures with validation enabled. Scene 3960 aligned Reiko's profile and fingers with the depth silhouette. Gameplay frame 13020 aligned the ropes and both wrestlers, but the HUD replaced 5.5% of depth with the far value. Frame 12600 with the announcement lost 19.75%. The first ALWAYS depth draw marks the observed boundary for copying scene depth. Guest text and existing motion trails remain in colour.
+
+With default split settings the repeat (PID 25180) recorded the copy in the renderer command stream. Samples 3960, 4080, 4140 and 4320 had no far-clear pixels. The ropes and moving wrestlers remained distinct behind the HUD. These were transport-only checks. The conversion shader separately returned 0.8 and 0.2 for a synthetic depth of 0.8 with forward and reverse settings.
+
 ### Live F4 controls
 
 The installed test client loads before native device creation, including when Temporal starts Off. Off stops the helper and keeps the client available. DLAA and DLSS 5 use a fresh helper and temporal history on each switch. Check the line below Temporal for actual output. Stock frames remain visible during startup. Initializing and verifying the model can take tens of seconds. Background blur defaults to Off and can be toggled independently.
